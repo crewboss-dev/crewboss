@@ -10,6 +10,7 @@
   <path style="fill:var(--ca-b,rgb(var(--ca-teal)))" d="M18.5 1C18.8 3.6 20 4.9 22.5 5.5 20 6.1 18.8 7.4 18.5 10 18.2 7.4 17 6.1 14.5 5.5 17 4.9 18.2 3.6 18.5 1z"/>
   <circle style="fill:var(--ca-b,rgb(var(--ca-teal)))" cx="4.2" cy="5.2" r="1.9"/>
 </symbol></svg>
+{% from "partials/close_button.html" import close_button %}
 <aside id="ca-drawer" class="ca-drawer" role="complementary" aria-label="Crewboss Assistant" aria-hidden="true" data-ca data-voice-src="{{ asset('js/ca-voice.js') }}">
  <div id="ca-panel" class="ca-panel">
   {# The phone grab handle (the ERP's .sheet-grab): drag it down to close (js/chrome.js dragSheet). Hidden on a desktop. #}
@@ -21,8 +22,7 @@
     <h2 id="ca-title" class="ca-title">Crewboss Assistant</h2>
     <a id="ca-full" href="/ca/history" class="ca-icon ca-full" aria-label="Open the full page" title="Open the full page">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M20 4l-8 8"/><path stroke-linecap="round" stroke-linejoin="round" d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></a>
-    <button type="button" id="ca-close" class="ca-icon ca-x" aria-label="Close" title="Close (Esc)">
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    {{ close_button(id="ca-close") }}
   </header>
   <div id="ca-status" class="ca-status" role="status" hidden></div>
   {# THE DISCUSSION STRIP (#830): shown only while a task is in view (the task window or the task's own page). The task's conversations,

@@ -130,11 +130,12 @@ def test_drawer_has_a_project_field_and_move_answers_with_where_it_went(client, 
     r = client.post(f"/test-proj/tasks/{task['id']}", data={"title": "Move me", "move_to": "mallen-dashboard"},
                     headers={**OWN, "HX-Request": "true"})
     assert r.status_code == 200 and "data-task-moved" in r.text and "Moved to Mallen Dashboard" in r.text
-    assert f'href="/mallen-dashboard/board?open={task["id"]}"' in r.text
+    assert f'href="/mallen-dashboard/tasks/{task["id"]}"' in r.text
     assert r.headers["HX-Trigger"] == "mdd:board-stale"
     assert repo.get_task(task["id"])["project_id"] == dest["id"]
-    # from now on the old project's URLs no longer reach it; ?open= follows it
-    assert client.get(f"/test-proj/tasks/{task['id']}/panel").status_code == 404
+    # from now on the old project's URLs no longer reach it directly: the panel (like the full page and ?open=) FOLLOWS it to its new project
+    r = client.get(f"/test-proj/tasks/{task['id']}/panel", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == f"/{dest['slug']}/tasks/{task['id']}/panel"
     r = client.get(f"/test-proj/board?open={task['id']}", follow_redirects=False)
     assert r.headers["location"] == f"/mallen-dashboard/board?open={task['id']}"
 

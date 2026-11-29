@@ -224,6 +224,7 @@
   msgs.addEventListener("click", function (ev) {
     var a = ev.target && ev.target.closest ? ev.target.closest("a[data-ca-link]") : null;
     if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (window.crewbossOpenTask && window.crewbossOpenTask(a.getAttribute("href"), { fromCA: true })) { ev.preventDefault(); return; }   // a task: its sheet, over the current page
     if (!window.crewbossNav) return;                       // no swap code: the link just navigates
     ev.preventDefault();
     window.crewbossNav(a.getAttribute("href"), { fromCA: true });
@@ -788,7 +789,11 @@
   function pinned() { try { return JSON.parse(sessionStorage.getItem("crewboss-ca-pin") || "null"); } catch (e) { return null; } }
   var minimised = false;          // closed only to make room for a page the assistant's link opened: not a "close" for the rule above
   function closeByPerson() { setOpen(false); }
+  var opener = null;                                  // what had focus when the drawer opened: Close / Esc give focus back to it
   function setOpen(on, byPerson, keepPin, noFocus) {
+    var was = html.classList.contains("ca-open");
+    if (on && !was) { var ae = document.activeElement; opener = ae && ae !== document.body && !drawer.contains(ae) ? ae : null; }
+    if (!on && was && !keepPin && opener && opener.isConnected) { try { opener.focus({ preventScroll: true }); } catch (e) {} opener = null; }
     if (!on && convId && !keepPin && html.classList.contains("ca-open")) pin();   // closed HERE: the thread belongs to this page now
     minimised = !on && !!keepPin;
     html.classList.toggle("ca-open", on);

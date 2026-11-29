@@ -48,7 +48,7 @@ def test_the_task_sheet_gets_the_full_page_layout_and_writes_follow_where_they_w
 
 def test_the_task_sheet_is_a_full_window_with_an_exit(client, project):
     h = client.get(f"/{project['slug']}/board").text
-    assert "data-task-sheet" in h and "data-task-sheet-exit" in h and 'aria-label="Back to the page you were on"' in h
+    assert "data-task-sheet" in h and "data-task-sheet-exit" in h and 'aria-label="Close"' in h and 'Back to the page you were on' not in h
     assert 'id="drawer-full"' not in h                     # no "open full page" button: it IS the full page
 
 

@@ -273,9 +273,9 @@ def test_global_home_rows_click_into_the_right_project(client, estate):
     assert f'hx-post="/other-proj/tasks/{o_rev["id"]}/status?layout=home"' in html
     assert "data-project-tree" not in html       # the project tree cards are the Projects list now (#733); Now is what needs you
     sug = next(t for t in repo.global_overview()["triage"])
-    assert f'href="/other-proj/board?open={sug["id"]}"' in html
+    assert f'href="/other-proj/tasks/{sug["id"]}"' in html
     ai = repo.focus(None)["ai_doing"][0]
-    assert f'href="/test-proj/board?open={ai["id"]}"' in html  # the Sessions panel, per session
+    assert f'href="/test-proj/tasks/{ai["id"]}"' in html  # the Sessions panel, per session
 
 
 def test_global_home_panels_collapsed_by_default(client, estate):

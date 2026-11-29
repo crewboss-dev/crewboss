@@ -7,7 +7,7 @@ import pytest
 from app import access, cli, config, local_auth as la, users, web_auth
 from app.db import get_cursor
 from tests.test_local_auth import (  # noqa: F401  (fixtures + helpers)
-    HOST, ORIGIN, SoftKey, _codes, _finish, _identify, _mfa_enrol, _passkey_signin, _register, _tc, _temp, lc, local, owner, signed, _totp_clock,
+    HOST, ORIGIN, PW, SoftKey, _codes, _finish, _mfa_enrol, _passkey_signin, _register, _step1, _tc, _temp, lc, local, owner, signed, _totp_clock,
 )
 
 H = {"Origin": ORIGIN, "HX-Request": "true"}
@@ -163,7 +163,8 @@ def test_admin_reset_signin_removes_passkeys_and_codes_ends_sessions_and_issues_
     assert _temp(c, pw, "dee").headers["location"] == "/auth/enrol"                       # the new password opens enrolment only
     assert c.get("/", follow_redirects=False).headers["location"] == "/auth/enrol"
     again = _tc(admin.app)
-    assert _passkey_signin(again, dee["key"], dee["id"], "dee").status_code == 401        # the old passkey is gone
+    assert _step1(again, "dee", PW).status_code == 401                                    # the old password is gone, and the old passkey with it
+    assert la.passkey_ids_for(dee["id"], HOST) == []
     assert any("Reset the sign-in of dee" in a["summary"] for a in access.recent_audit())
 
 
@@ -216,8 +217,8 @@ def test_there_is_no_web_route_to_reset_the_owner():
 
 def test_the_owner_can_get_back_with_a_recovery_code(signed):
     c = signed["second"]
-    _identify(c)
-    assert c.post("/auth/login/id/recovery", data={"code": signed["codes"][3]}, follow_redirects=False).headers["location"] == "/auth/enrol"
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    assert c.post("/auth/login/2/recovery", data={"code": signed["codes"][3]}, follow_redirects=False).headers["location"] == "/auth/enrol"
 
 
 def test_crewboss_script_has_reset_owner_and_no_password_flags():
@@ -323,12 +324,12 @@ def test_the_default_stays_thirty_days_without_a_setting(lc):
 
 # ---- Fable review #809 follow-ups ----
 
-def test_identify_never_answers_429_from_a_per_person_counter(client):
-    """A locked username must not make its EMAIL answer differently at the identifier step (an email↔username oracle)."""
+def test_the_transitional_start_never_answers_429_from_a_per_person_counter(client):
+    """A locked username must not make its EMAIL answer differently at the transitional passkey start (an email↔username oracle)."""
     from app import local_auth as la
     import inspect
     from app.routers import local_auth_pages as lap
-    src = inspect.getsource(lap.identify)
+    src = inspect.getsource(lap.transition_start)
     assert "_limits(request, None)" in src and "user_ip_key" not in src and "user_key" not in src
 
 

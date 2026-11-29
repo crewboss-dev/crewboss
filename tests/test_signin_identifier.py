@@ -1,11 +1,11 @@
-"""Identifier-first sign-in and 30-day sessions (task #809): the sign-in email is an identifier only, sessions last 30 days by default and
-are listed and ended one by one. (The identifier + passkey flow itself: tests/test_local_auth.py.)"""
+"""The sign-in email as an identifier, and 30-day sessions (task #809; two steps since #991): the sign-in email is an identifier only,
+sessions last 30 days by default and are listed and ended one by one. (The two-step flow itself: tests/test_local_auth.py.)"""
 import pytest
 
 from app import config, local_auth as la, web_auth
 from app.db import get_cursor
 from tests.test_local_auth import (  # noqa: F401  (fixtures + helpers)
-    HOST, SoftKey, _identify, _passkey_signin, _tc, lc, local, owner, signed,
+    HOST, PW, SoftKey, _passkey_signin, _step1, _tc, lc, local, owner, signed,
 )
 
 
@@ -31,7 +31,7 @@ def test_email_is_set_only_after_a_fresh_tap_and_validated(signed):
 def test_email_works_as_an_identifier_case_insensitively(signed):
     la.set_email(signed["id"], "Owner.Name@Example.com")
     c = _tc(signed["client"].app)
-    assert _identify(c, "  OWNER.name@example.COM ").status_code == 303
+    assert _step1(c, "  OWNER.name@example.COM ", PW).headers["location"] == "/auth/login/2"
     r = _passkey_signin(c, signed["key"], signed["id"], identifier="OWNER.name@example.COM")
     assert r.status_code == 200 and c.get("/", follow_redirects=False).status_code == 200
     with get_cursor(commit=False) as cur:
@@ -113,14 +113,14 @@ def test_auth_age_seam(signed):
 def test_sessions_list_and_per_session_sign_out(signed):
     ua = {"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36"}
     a = _tc(signed["client"].app)
-    c = a.post("/auth/login/identify", data={"identifier": "owner"}, headers=ua, follow_redirects=False)
-    opts = a.post("/auth/login/id/passkey/options", headers=ua)
-    a.post("/auth/login/id/passkey/verify", json=signed["key"].get(opts.text, signed["id"]), headers=ua)
+    assert _step1(a, "owner", PW, headers=ua).headers["location"] == "/auth/login/2"
+    opts = a.post("/auth/login/2/passkey/options", headers=ua)
+    a.post("/auth/login/2/passkey/verify", json=signed["key"].get(opts.text, signed["id"]), headers=ua)
     b = _tc(signed["client"].app)
-    b.post("/auth/login/identify", data={"identifier": "owner"}, follow_redirects=False)
-    opts = b.post("/auth/login/id/passkey/options")
-    b.post("/auth/login/id/passkey/verify", json=signed["key"].get(opts.text, signed["id"]),
-           headers={"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/130"})
+    firefox = {"user-agent": "Mozilla/5.0 (X11; Linux x86_64) Firefox/130"}
+    assert _step1(b, "owner", PW, headers=firefox).headers["location"] == "/auth/login/2"
+    opts = b.post("/auth/login/2/passkey/options")
+    b.post("/auth/login/2/passkey/verify", json=signed["key"].get(opts.text, signed["id"]), headers=firefox)
     page = a.get("/account/security")
     assert page.status_code == 200 and page.text.count("data-session>") == 3        # the fixture's own, a and b
     assert "Firefox on Linux" in page.text and "Chrome on Windows" in page.text and "(this browser)" in page.text

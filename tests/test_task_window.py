@@ -665,3 +665,16 @@ def test_mark_done_needs_edit_rights(client, project, as_person, monkeypatch):
     monkeypatch.setattr(access, "can_edit", lambda p, pid: False)
     r = client.post(f"/{project['slug']}/tasks/{t['id']}/run/done", headers={"HX-Request": "true"})
     assert r.status_code == 403 and repo.get_task(t["id"])["status"] != "done"
+
+
+def test_the_panel_resolves_a_task_by_the_rule_of_the_full_page(client, project, as_person):
+    """A /panel URL naming the wrong project, or /all/, redirects to the panel of the project the task lives in (only what the person may see); an unknown task is a 404."""
+    other = repo.create_project("other-proj", "Other", "internal", "system")
+    t = _task(project)
+    r = client.get(f"/{other['slug']}/tasks/{t['id']}/panel", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == f"/{project['slug']}/tasks/{t['id']}/panel"
+    r = client.get(f"/all/tasks/{t['id']}/panel", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == f"/{project['slug']}/tasks/{t['id']}/panel"
+    assert client.get(f"/{project['slug']}/tasks/{t['id']}/panel").status_code == 200
+    assert client.get("/all/tasks/999999/panel", follow_redirects=False).status_code == 404
+    assert client.get(f"/{other['slug']}/tasks/999999/panel", follow_redirects=False).status_code == 404

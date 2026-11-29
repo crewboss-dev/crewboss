@@ -80,12 +80,12 @@
     {% if s.reviews or s.questions or s.changes_waiting %}
     <div class="rounded-xl border border-line bg-surface divide-y divide-line overflow-hidden">
       {% for t in s.reviews %}
-      <a href="/{{ t.project_slug }}/board?open={{ t.id }}" class="press flex items-center gap-3 px-4 py-2.5" data-review>
+      <a href="/{{ t.project_slug }}/tasks/{{ t.id }}" data-task-link class="press flex items-center gap-3 px-4 py-2.5" data-review>
         <span class="flex-1 min-w-0"><span class="block truncate text-sm">{{ t.title }}</span><span class="block truncate text-2xs text-charcoal/45">Review &middot; #{{ t.id }}</span></span>
         <span class="text-xs text-charcoal/45 shrink-0 tabular">{{ t.updated_at|timeago }}</span></a>
       {% endfor %}
       {% for q in s.questions %}
-      <a href="/{{ q.project_slug }}/board?open={{ q.task_id }}" class="press flex items-center gap-3 px-4 py-2.5" data-question>
+      <a href="/{{ q.project_slug }}/tasks/{{ q.task_id }}" data-task-link class="press flex items-center gap-3 px-4 py-2.5" data-question>
         <span class="flex-1 min-w-0"><span class="block truncate text-sm">{{ q.question }}</span><span class="block truncate text-2xs text-charcoal/45">Question &middot; {{ q.task_title }}</span></span>
         <span class="text-xs text-charcoal/45 shrink-0 tabular">{{ q.asked_at|timeago }}</span></a>
       {% endfor %}
@@ -102,7 +102,7 @@
     {% if s.jobs %}
     <div class="rounded-xl border border-line bg-surface divide-y divide-line overflow-hidden">
       {% for j in s.jobs %}
-      <a href="/{{ j.project_slug }}/board?open={{ j.task_id }}" class="press flex items-center gap-3 px-4 py-2.5">
+      <a href="/{{ j.project_slug }}/tasks/{{ j.task_id }}" data-task-link class="press flex items-center gap-3 px-4 py-2.5">
         <span class="chip {{ 'bg-indigo/10 text-indigo' if j.state in ('queued', 'running') else ('bg-status-ok/15 text-status-ok' if j.state == 'done' else 'bg-charcoal/[.07] text-charcoal/70') }}">{{ j.state }}</span>
         <span class="flex-1 min-w-0 truncate text-sm">{{ j.title }} <span class="task-no">#{{ j.task_id }}</span></span>
         <span class="text-xs text-charcoal/45 shrink-0 tabular">{{ (j.finished_at or j.created_at)|timeago }}</span></a>

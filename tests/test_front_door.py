@@ -368,7 +368,7 @@ def test_the_card_shows_the_lan_state_the_warning_and_the_pitch(world, fake):
     assert f"https://{LAN_IP}" in html
     assert "LAN mode is for a local network. Don&#39;t expose it to the internet without upgrading to a signed certificate and passkey sign-in." in html \
         or "LAN mode is for a local network. Don't expose it to the internet without upgrading to a signed certificate and passkey sign-in." in html
-    assert "Get a padlock for your own web address: no browser warning, and it unlocks passwordless sign-in with a passkey." in html
+    assert "Get a padlock for your own web address: no browser warning, and it unlocks passkeys, which can be your second step after the password." in html
     assert FP in html and 'data-step="1"' in html and 'data-step="3"' in html
     for word in ("SSL", "TLS", "ACME", "HTTP-01", "certificate authority"):
         assert word not in html.split('data-front-door', 1)[1], word

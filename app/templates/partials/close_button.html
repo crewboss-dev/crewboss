@@ -1,0 +1,5 @@
+{# THE close control, ONE for the task sheet and the assistant (CA) drawer (0.1.2): an x and the word Close, aria-label "Close", class cb-close (shell.css), 44 px high
+   on a phone. A drawer closes, it does not go back. Use: {% from "partials/close_button.html" import close_button %}{{ close_button(id="x", onclick="...", exit=true) }} (all escaped) #}
+{% macro close_button(id="", onclick="", exit=false) -%}
+<button type="button" class="cb-close press" aria-label="Close" title="Close (Esc)"{% if id %} id="{{ id }}"{% endif %}{% if onclick %} onclick="{{ onclick }}"{% endif %}{% if exit %} data-task-sheet-exit{% endif %}><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Close</span></button>
+{%- endmacro %}

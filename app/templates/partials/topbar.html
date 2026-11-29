@@ -129,7 +129,7 @@
   </div>
   <div id="jump-results" role="listbox" aria-label="Results" class="flex flex-col max-md:flex-1 max-md:min-h-0 overflow-y-auto overscroll-contain" aria-live="polite">
     <template x-for="(it, i) in items" :key="it.kind + it.url">
-      <a :href="it.url" role="option" :aria-selected="sel === i ? 'true' : 'false'" @mousemove="sel = i" data-jump-result
+      <a :href="it.url" role="option" :aria-selected="sel === i ? 'true' : 'false'" @mousemove="sel = i" data-jump-result data-task-link @click="close()"
          class="press touch-target flex items-center gap-2 rounded-lg px-2.5 py-2 text-small hover:bg-charcoal/[.06]"
          :class="sel === i && 'bg-charcoal/[.08]'">
         <span class="shrink-0 text-micro uppercase tracking-wide text-charcoal/45 w-14" x-text="it.kind"></span>

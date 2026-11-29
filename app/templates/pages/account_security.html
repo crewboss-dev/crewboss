@@ -12,8 +12,8 @@
 {% if notice %}<p class="text-sm mb-3 rounded-md border border-line px-3 py-2" role="status" data-notice>{{ notice }}</p>{% endif %}
 {% if codes %}{% include "partials/recovery_codes.html" %}{% endif %}
 
-{% if not has_mfa and passkeys %}
-<p class="text-sm mb-3 rounded-md border border-line px-3 py-2" data-backup-nudge>You sign in with a passkey only. Add a password and authenticator app below as a backup, so a lost device can't lock you out.</p>
+{% if not has_password %}
+<p class="text-sm mb-3 rounded-md border border-line px-3 py-2" data-password-nudge>Sign-in needs a password. Choose one below.</p>
 {% endif %}
 
 {% if not factor_fresh %}
@@ -35,15 +35,17 @@
 {% endif %}
 
 <section class="mb-4" data-password-section>
-  <h2 class="text-sm font-semibold mb-1">Password and authenticator app</h2>
-  <p class="text-xs text-charcoal/70 mb-2" data-mfa-state>Password: {{ 'set' if has_password else 'not set' }}. Authenticator app: {{ 'set up' if has_totp else 'not set up' }}.{% if not has_mfa %} You need both to sign in this way.{% endif %}</p>
-  <h3 class="text-xs font-semibold mb-1">1. {{ 'Change your password' if has_password else 'Choose a password' }}</h3>
+  <h2 class="text-sm font-semibold mb-1">Password</h2>
+  <p class="text-xs text-charcoal/70 mb-2" data-mfa-state>Password: {{ 'set' if has_password else 'not set' }}. Second factors: {{ passkeys|length }} passkey{{ '' if passkeys|length == 1 else 's' }}, authenticator app {{ 'set up' if has_totp else 'not set up' }}. Sign-in asks for the password, then one second factor.</p>
   <form method="post" action="/account/security/password" class="flex flex-col gap-2 mb-3">
     <input name="password" type="password" class="field" placeholder="{{ 'New password' if has_password else 'Choose a password (12 or more characters)' }}" autocomplete="new-password" minlength="12" required>
     <input name="confirm" type="password" class="field" placeholder="Type it again" autocomplete="new-password" required>
     <button type="submit" class="btn-ghost border border-line self-start">{{ 'Change password' if has_password else 'Save password' }}</button>
   </form>
-  <h3 class="text-xs font-semibold mb-1">2. Set up the authenticator app</h3>
+</section>
+
+<section class="mb-4" data-authenticator-section>
+  <h2 class="text-sm font-semibold mb-1">Authenticator app</h2>
   {% if totp %}
   <p class="text-xs text-charcoal/70 mb-2">Open an authenticator app on your phone, add an account and scan this picture.</p>
   <div class="my-2" data-totp-qr>{{ totp.qr }}</div>
@@ -55,25 +57,30 @@
   {% elif not has_password %}
   <p class="text-xs text-charcoal/60">Choose a password first; then you can set up the authenticator app.</p>
   {% else %}
-  <form method="post" action="/account/security/authenticator/start"><button type="submit" class="btn-ghost border border-line">{{ 'Set up the authenticator app again' if has_totp else 'Set up an authenticator app' }}</button></form>
+  <div class="flex gap-2 flex-wrap">
+    <form method="post" action="/account/security/authenticator/start"><button type="submit" class="btn-ghost border border-line">{{ 'Set up the authenticator app again' if has_totp else 'Set up an authenticator app' }}</button></form>
+    {% if has_totp %}
+    <form method="post" action="/account/security/authenticator/remove"><button type="submit" class="text-2xs rounded-md border border-line px-2 py-1" data-remove-authenticator {% if last_factor %}disabled title="It is your only second factor. Add a passkey first."{% endif %}>Remove</button></form>
+    {% endif %}
+  </div>
   {% endif %}
 </section>
 
 <section class="mb-4" data-passkey-list>
-  <h2 class="text-sm font-semibold mb-1">Passwordless sign-in with a passkey <span class="text-2xs text-charcoal/50">(optional)</span></h2>
+  <h2 class="text-sm font-semibold mb-1">Passkeys <span class="text-2xs text-charcoal/50">(a second step, after your password)</span></h2>
   {% for p in passkeys %}
   <form method="post" action="/account/security/passkeys/{{ p.id }}/remove" class="flex items-center justify-between gap-2 text-sm border-b border-line py-1">
     <span>{{ p.name }} <span class="text-xs text-charcoal/50">added {{ p.created_at.strftime('%Y-%m-%d') }}{% if p.last_used_at %}, used {{ p.last_used_at.strftime('%Y-%m-%d') }}{% endif %}</span></span>
-    <button type="submit" class="text-2xs rounded-md border border-line px-2 py-1" {% if passkeys|length < 2 and not has_mfa %}disabled title="Set up a password and authenticator app, or add another passkey, first"{% endif %}>Remove</button>
+    <button type="submit" class="text-2xs rounded-md border border-line px-2 py-1" {% if last_factor %}disabled title="It is your only second factor. Add another passkey or an authenticator app first."{% endif %}>Remove</button>
   </form>
   {% else %}<p class="text-xs text-charcoal/60">None yet.</p>{% endfor %}
   {% if passkeys_enabled %}
-  <p class="text-xs text-charcoal/60 mt-2">A passkey signs you in with your fingerprint, face or PIN, with no password to type. It can live on this computer, your phone (QR code) or your password manager. {% if not factor_fresh %}It needs the confirmation above.{% endif %}</p>
+  <p class="text-xs text-charcoal/60 mt-2">After you type your password, a passkey confirms it's you with your fingerprint, face or PIN. It can live on this computer, your phone (QR code) or your password manager. {% if not factor_fresh %}It needs the confirmation above.{% endif %}</p>
   <button type="button" class="btn-ghost border border-line mt-1" data-passkey="register" data-options-url="/auth/enrol/passkey/options"
           data-verify-url="/auth/enrol/passkey/verify" hidden>Add a passkey</button>
   <p class="text-xs text-charcoal/55 mt-1" data-passkey-status aria-live="polite"></p>
   {% else %}
-  <p class="text-xs text-charcoal/60 mt-2" data-passkeys-unavailable>Get a padlock for your own web address: no browser warning, and it unlocks passwordless sign-in with a passkey.</p>
+  <p class="text-xs text-charcoal/60 mt-2" data-passkeys-unavailable>Get a padlock for your own web address: no browser warning, and it unlocks passkeys, which can be your second step.</p>
   {% endif %}
 </section>
 

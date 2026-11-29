@@ -1,25 +1,29 @@
-// Recovery codes page helpers (#809): copy, download as recovery-codes.txt, and the "I've saved them" tick that enables Continue.
+// Recovery codes helpers (#809, #991): Copy, and the gate on "I've saved them". Download .txt is a plain link (it works without this
+// script). Until the codes have been downloaded or copied the "I've saved them" box stays disabled, so Continue can't be reached.
 (function () {
   var pre = document.querySelector("[data-codes]");
   if (!pre) return;
   var text = function () { return pre.textContent.trim() + "\n"; };
   var copy = document.querySelector("[data-codes-copy]"), dl = document.querySelector("[data-codes-download]");
+  var tick = document.querySelector("[data-codes-saved]"), go = document.querySelector("[data-codes-continue]");
+  var hint = document.querySelector("[data-codes-hint]");
+  var kept = false;
+  function sync() {
+    if (tick) tick.disabled = !kept;
+    if (go) {
+      go.disabled = !(kept && tick && tick.checked);
+      go.classList.toggle("btn-primary", !go.disabled);
+      go.classList.toggle("btn-ghost", go.disabled);
+    }
+    if (hint) hint.hidden = kept;
+  }
+  function saved() { kept = true; sync(); }
+  if (tick) { tick.addEventListener("change", sync); sync(); }
+  if (dl) dl.addEventListener("click", saved);
   if (copy && navigator.clipboard) {
     copy.hidden = false;
-    copy.addEventListener("click", function () { navigator.clipboard.writeText(text()).then(function () { copy.textContent = "Copied"; }); });
-  }
-  if (dl && window.Blob && window.URL) {
-    dl.hidden = false;
-    dl.addEventListener("click", function () {
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob(["Crewboss recovery codes. Each works once.\n\n" + text()], { type: "text/plain" }));
-      a.download = "recovery-codes.txt";
-      document.body.appendChild(a); a.click(); a.remove();
+    copy.addEventListener("click", function () {
+      navigator.clipboard.writeText(text()).then(function () { copy.textContent = "Copied"; saved(); });
     });
-  }
-  var tick = document.querySelector("[data-codes-saved]"), go = document.querySelector("[data-codes-continue]");
-  if (tick && go) {
-    go.disabled = !tick.checked;
-    tick.addEventListener("change", function () { go.disabled = !tick.checked; });
   }
 })();

@@ -9,7 +9,7 @@ import pytest
 from app import config, local_auth as la, web_auth
 from app.db import get_cursor
 from tests.test_local_auth import (  # noqa: F401  (fixtures + helpers)
-    HOST, PW, SoftKey, _code, _codes, _identify, _make_mfa, _make_user, _password_signin, _tc, _temp, local, lc, owner, signed,
+    HOST, PW, SoftKey, _code, _codes, _make_mfa, _make_user, _password_signin, _step1, _tc, _temp, local, lc, owner, signed,
     _totp_clock,
 )
 
@@ -26,24 +26,20 @@ def test_the_stepup_page_has_a_code_field():
 
 
 def test_the_password_step_runs_the_same_work_for_every_kind_of_person(lc, owner, monkeypatch):
-    """An unknown name and a passkey-only person still cost a password hash and a TOTP match (no timing oracle)."""
+    """An unknown name still costs a password hash (no timing oracle), and a wrong password never touches a code."""
     calls = {"hash": 0, "totp": 0}
     real_v, real_m = la.verify_password, la.match_totp_step
     monkeypatch.setattr(la, "verify_password", lambda *a, **k: (calls.__setitem__("hash", calls["hash"] + 1), real_v(*a, **k))[1])
     monkeypatch.setattr(la, "match_totp_step", lambda *a, **k: (calls.__setitem__("totp", calls["totp"] + 1), real_m(*a, **k))[1])
     for who in ("owner", "nobody-at-all"):
-        c = _tc(lc.app)
-        _identify(c, who)
-        assert c.post("/auth/login/id/password", data={"password": PW, "code": "123456"}).status_code == 401
-    assert calls == {"hash": 2, "totp": 2}
+        assert _step1(_tc(lc.app), who, PW).status_code == 401
+    assert calls == {"hash": 2, "totp": 0}
 
 
 def test_no_code_is_spent_when_the_password_is_wrong_and_a_reset_wipes_the_authenticator(signed):
     uid = signed["id"]
     before = la.get_user(uid)["totp_last_step"]
-    c = _tc(signed["client"].app)
-    _identify(c)
-    c.post("/auth/login/id/password", data={"password": "nope nope nope nope", "code": _code(uid)})
+    assert _password_signin(_tc(signed["client"].app), uid, password="nope nope nope nope").status_code == 401
     assert la.get_user(uid)["totp_last_step"] == before
     la.create_owner("owner", reset=True)
     u = la.get_user(uid)
@@ -69,33 +65,41 @@ def test_a_session_that_began_before_this_change_at_stage_passkey_starts_at_the_
     assert lc.post("/auth/enrol/password", data={"password": PW, "confirm": PW}, follow_redirects=False).status_code == 303
 
 
-def test_the_passkey_routes_use_the_request_rp_id_and_refuse_when_unavailable(lc, owner, monkeypatch):
+def test_the_passkey_routes_use_the_request_rp_id_and_refuse_when_unavailable(signed, monkeypatch):
+    c = _tc(signed["client"].app)
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
     monkeypatch.setattr(la, "passkeys_available", lambda request: False)
-    c = _tc(lc.app)
-    _identify(c)
-    assert c.post("/auth/login/id/passkey/options").status_code == 403
-    assert c.post("/auth/login/id/passkey/verify", json={}).status_code == 403
+    assert c.post("/auth/login/2/passkey/options").status_code == 403
+    assert c.post("/auth/login/2/passkey/verify", json={}).status_code == 403
+    assert c.post("/auth/login/passkey-first", data={"identifier": "owner"}, follow_redirects=False).status_code == 403
+    assert 'data-passkey="authenticate"' not in c.get("/auth/login/2").text
     seen = []
     monkeypatch.setattr(la, "passkeys_available", lambda request: True)
-    monkeypatch.setattr(la, "rp_id_for", lambda request: seen.append(1) or "localhost")
-    opts = json.loads(c.post("/auth/login/id/passkey/options").text)
-    assert opts["rpId"] == "localhost" and seen
+    monkeypatch.setattr(la, "rp_id_for", lambda request: seen.append(1) or HOST)
+    opts = json.loads(c.post("/auth/login/2/passkey/options").text)
+    assert opts["rpId"] == HOST and seen
 
 
 def test_trust_is_an_open_path_and_note_signin_ip_is_told_about_attempts(lc, owner, monkeypatch):
     assert web_auth.is_open_path("/trust")
     got = []
     monkeypatch.setattr(la, "note_signin_ip", lambda ip, ok: got.append(ok))
-    c = _tc(lc.app)
-    _identify(c)
-    c.post("/auth/login/id/password", data={"password": "wrong wrong wrong", "code": "000000"})
+    _make_mfa(owner["id"])
+    _step1(_tc(lc.app), "owner", "wrong wrong wrong")
     assert got == [False]
+    got.clear()
+    c = _tc(lc.app)
+    assert _password_signin(c, owner["id"], code="000000").status_code == 401                 # right password, wrong code
+    assert got == [True, False]
+    got.clear()
+    assert _password_signin(c, owner["id"]).status_code == 303                                  # the sign-in itself is reported once at step 2
+    assert got[-1] is True
 
 
 def test_password_stays_after_a_passkey_is_added_and_signing_in_is_a_fresh_step_up(lc, owner):
     from tests.test_local_auth import _enrol_owner
     key, codes = _enrol_owner(lc, owner)
-    assert la.has_mfa(la.get_user(owner["id"])) and la.passkey_count(owner["id"]) == 1
+    assert la.can_sign_in(la.get_user(owner["id"])) and la.passkey_count(owner["id"]) == 1
     c = _tc(lc.app)
     assert _password_signin(c, owner["id"]).status_code == 303
     with get_cursor(commit=False) as cur:
@@ -118,8 +122,7 @@ def _wrong_codes(app, uid, n):
     last = None
     for i in range(n):
         c = _tc(app, peer=f"198.51.100.{i % 250 + 1}")
-        _identify(c)
-        last = c.post("/auth/login/id/password", data={"password": PW, "code": "000000"}, follow_redirects=False)
+        last = _password_signin(c, uid, code="000000")
     return last
 
 
@@ -149,16 +152,15 @@ def test_the_code_guess_count_has_no_time_window_and_locks_after_ten(signed):
 def test_a_wrong_password_never_raises_the_code_count_and_a_hard_lock_needs_a_recovery_code(signed):
     uid = signed["id"]
     c = _tc(signed["client"].app, peer="203.0.113.9")
-    _identify(c)
-    c.post("/auth/login/id/password", data={"password": "wrong wrong wrong", "code": "000000"})
+    _step1(c, "owner", "wrong wrong wrong")
     assert la.get_user(uid)["totp_fail_streak"] == 0                             # a stranger who knows the name cannot lock the owner
     with get_cursor() as cur:
         cur.execute("UPDATE users SET totp_fail_streak = 100, totp_fail_at = now() - interval '9 days' WHERE id = %s", (uid,))
     r = _password_signin(_tc(signed["client"].app, peer="203.0.113.10"), uid)
     assert r.status_code == 401 and "recovery code" in r.text and "Reset sign-in" in r.text
     r2 = _tc(signed["client"].app, peer="203.0.113.11")
-    _identify(r2)
-    assert r2.post("/auth/login/id/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
+    assert _step1(r2, "owner", PW).headers["location"] == "/auth/login/2"
+    assert r2.post("/auth/login/2/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
     assert la.get_user(uid)["totp_fail_streak"] == 0                             # a recovery code is a second factor: it clears the count
     with get_cursor() as cur:
         cur.execute("UPDATE users SET totp_fail_streak = 100 WHERE id = %s", (uid,))
@@ -201,7 +203,7 @@ def test_a_stale_authenticator_secret_without_a_password_is_cleared_at_start_up(
         cur.execute("UPDATE users SET password_hash = NULL, totp_confirmed_at = now() - interval '10 years' WHERE id = %s", (uid,))   # ... on someone with no password (pre-#809: confirmed before 0118)
     assert la.clear_stale_totp() >= 1
     u = la.get_user(uid)
-    assert u["totp_secret_enc"] is None and u["totp_confirmed_at"] is None and not la.has_mfa(u)
+    assert u["totp_secret_enc"] is None and u["totp_confirmed_at"] is None and not la.can_sign_in(u)
 
 
 def test_a_password_change_and_a_new_authenticator_end_the_other_sign_ins_but_not_this_one(signed):
@@ -221,10 +223,10 @@ def test_finishing_a_recovery_enrolment_ends_every_earlier_sign_in(signed):
     old = _tc(signed["client"].app)
     _password_signin(old, uid)
     c = signed["second"]
-    _identify(c)
-    assert c.post("/auth/login/id/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
-    assert c.post("/auth/enrol/password", data={"current": PW}, follow_redirects=False).status_code == 303
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    assert c.post("/auth/login/2/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
     from tests.test_local_auth import _finish
+    c.get("/auth/enrol?m=app")
     assert c.post("/auth/enrol/totp", data={"code": _code(uid, pending=True)}, follow_redirects=False).status_code == 303
     _finish(c)
     assert old.get("/account/security", follow_redirects=False).status_code in (302, 303, 401)
@@ -252,16 +254,16 @@ def test_the_authenticator_needs_a_password_first(signed):
         assert r.status_code == 400 and "Choose a password first" in r.text, (url, r.status_code)
     assert la.get_user(uid)["totp_pending_enc"] is None
     page = c.get("/account/security").text
-    assert "1. Choose a password" in page and "2. Set up the authenticator app" in page
+    assert "Choose a password" in page and "Set up the authenticator app" not in page and "Choose a password first" in page
 
 
 def test_a_new_authenticator_ends_other_sessions_at_stage_two_not_only_at_the_end(signed):
     old, c, uid = signed["client"], signed["second"], signed["id"]
     assert old.get("/account/security", follow_redirects=False).status_code == 200
-    _identify(c)
-    assert c.post("/auth/login/id/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
-    assert c.post("/auth/enrol/password", data={"current": PW}, follow_redirects=False).status_code == 303
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    assert c.post("/auth/login/2/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 303
     assert old.get("/account/security", follow_redirects=False).status_code == 200            # still in: no new authenticator yet
+    c.get("/auth/enrol?m=app")
     assert c.post("/auth/enrol/totp", data={"code": _code(uid, pending=True)}, follow_redirects=False).status_code == 303
     assert old.get("/account/security", follow_redirects=False).status_code in (302, 303, 401)  # out at once, before the codes step
     assert c.get("/auth/enrol", follow_redirects=False).status_code == 200                      # the enrolment itself carries on

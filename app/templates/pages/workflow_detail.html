@@ -30,7 +30,7 @@
 </div>
 
 {% macro task_row(t, show_step=false) %}
-<a href="{{ base }}/board?open={{ t.id }}" class="press flex items-center gap-2 py-2 border-b border-line last:border-0 {{ 'opacity-60' if t.status == 'done' }}">
+<a href="{{ base }}/tasks/{{ t.id }}" data-task-link class="press flex items-center gap-2 py-2 border-b border-line last:border-0 {{ 'opacity-60' if t.status == 'done' }}">
   <span class="chip shrink-0 {{ STATUS_META.get(t.status, UNKNOWN_META).classes }}">{{ STATUS_META.get(t.status, UNKNOWN_META).label }}</span>
   <span class="min-w-0 flex-1">
     <span class="block text-small font-medium truncate">{{ t.title }}</span>

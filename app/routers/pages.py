@@ -1897,8 +1897,25 @@ def cancel_run_form(request: Request, task_id: int, project: dict = ProjectDep):
 def task_panel(request: Request, task_id: int, project: dict = ProjectDep):
     """The task for THE TASK SHEET (owner 11-18: tasks always open full page, in a window over the current page): always the full-page
     layout. The sheet then puts the task's URL in the address bar, so the writes inside it answer with the same layout (_on_full_page)."""
+    task = repo.get_task(task_id)
+    if task["project_id"] != project["id"]:
+        # a link naming the wrong project (a task moved since, an /all/ link): the panel of the project it really lives in, by the SAME rule as the full
+        # page (only what this person may see; anything else is the same 404 as a missing task)
+        found = repo.locate_task(task_id)
+        if found and not tree.is_account(project):
+            return RedirectResponse(f"/{found['project_slug']}/tasks/{task_id}/panel", status_code=302)
     _task_in(project, task_id)
     return partial(request, "partials/task_drawer.html", {**_task_ctx(request, task_id), "full_page": True})
+
+
+@router.get("/all/tasks/{ref}/panel")
+def task_panel_by_number(request: Request, ref: str):
+    """/all/tasks/123/panel: what the sheet loads for a link that names no project (the assistant's task links): the panel in the project it lives in."""
+    number = repo.task_number(ref)
+    found = repo.locate_task(number) if number else None
+    if not found:
+        raise NotFound(f"task {ref[:40]} not found")
+    return RedirectResponse(f"/{found['project_slug']}/tasks/{found['id']}/panel", status_code=302)
 
 
 @project_router.get("/tasks/{task_id:int}", response_class=HTMLResponse)

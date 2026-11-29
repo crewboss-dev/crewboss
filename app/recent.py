@@ -24,7 +24,7 @@ def link(row: dict) -> str:
     """Where an entry goes: the task's drawer on its board, the knowledge page, else the project."""
     base = f"/{row['project_slug']}"
     if row["entity"] == "task" and row.get("entity_id"):
-        return f"{base}/board?open={row['entity_id']}"
+        return f"{base}/tasks/{row['entity_id']}"
     if row["entity"] == "knowledge":
         return f"{base}/knowledge"
     return base

@@ -33,7 +33,7 @@ browser ──https──> reverse proxy ──> Crewboss app ──> Postgres
                               GitHub <──┘ (merge bot token, only if you switch the merge executor on)
 ```
 
-**Browser to server.** Sign-in is a password plus an authenticator-app code (a passkey where the install has a signed certificate and the person added one); a recovery code or a one-time temporary password only opens a restricted session that
+**Browser to server.** Sign-in has two steps: the password, then a second factor (a passkey where the install has a signed certificate and the person added one, or an authenticator-app code); a recovery code or a one-time temporary password only opens a restricted session that
 can finish setting up the account. The session is a random token in an HttpOnly, SameSite=Lax cookie; only its hash is stored. Every browser write
 must come from one of the instance's own origins (`origin_hosts`). Sensitive actions need a second-factor check within 12 hours, and the
 most sensitive within 5 minutes. Pages are escaped by the template engine, and Markdown is sanitised before it is shown.

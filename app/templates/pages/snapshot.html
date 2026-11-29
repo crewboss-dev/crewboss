@@ -11,7 +11,7 @@
 {% if rows %}
 <div class="rounded-xl border border-line bg-surface divide-y divide-line overflow-hidden">
   {% for t in rows %}
-  <a href="/{{ t.project_slug }}/board?open={{ t.id }}" class="press flex items-center gap-3 px-4 py-2.5">
+  <a href="/{{ t.project_slug }}/tasks/{{ t.id }}" data-task-link class="press flex items-center gap-3 px-4 py-2.5">
     <span class="flex-1 min-w-0"><span class="block truncate text-sm">{{ t.title }}</span>
       <span class="block truncate text-2xs text-charcoal/45">{{ t.project_name }} &middot; #{{ t.id }}</span></span>
     <span class="text-xs text-charcoal/45 shrink-0 tabular" title="Last touched {{ t.updated_at|timeago }}">{{ t.updated_at|timeago }}</span>

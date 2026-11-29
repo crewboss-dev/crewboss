@@ -1,6 +1,7 @@
-"""Local sign-in (task #706; passkey-only since #809): email, then the browser's passkey prompt (discoverable credentials); a one-time
-temporary password that only opens "add a passkey"; recovery codes; the migration path for a person with an old password + authenticator;
-rate limits; sessions. The OIDC mode keeps its own tests (tests/test_web_auth.py). Step-up and admin reset: tests/test_passwordless.py."""
+"""Local sign-in (task #706; two steps since #991): step 1 is the email or username and the password, step 2 is the passkey or the 6-digit
+authenticator code (or a recovery code); a one-time temporary password that opens the restricted enrolment session; recovery codes; rate
+limits; sessions. The new two-step branches are in tests/test_signin_two_step.py. The OIDC mode keeps its own tests (tests/test_web_auth.py).
+Step-up and admin reset: tests/test_passwordless.py."""
 import base64
 import hashlib
 import json
@@ -56,14 +57,19 @@ def _tc(app, peer="127.0.0.1", base_url=ORIGIN):
     return TestClient(app, base_url=base_url, client=(peer, 50000))
 
 
-def _identify(c, identifier="owner", **kw):
-    return c.post("/auth/login/identify", data={"identifier": identifier, "next": "/"}, follow_redirects=False, **kw)
+def _flow_cookie_name():
+    from app.routers.local_auth_pages import FLOW_COOKIE
+    return web_auth.cookie_name(FLOW_COOKIE)
+
+
+def _step1(c, identifier="owner", password="", **kw):
+    """Step 1: the name and the password in one POST."""
+    return c.post("/auth/login/password", data={"identifier": identifier, "password": password, "next": "/"}, follow_redirects=False, **kw)
 
 
 def _temp(c, pw, identifier="owner"):
-    """Identifier, then the temporary password. Returns the password step's response."""
-    _identify(c, identifier)
-    return c.post("/auth/login/id/password", data={"password": pw}, follow_redirects=False)
+    """The temporary password at step 1. Returns that response."""
+    return _step1(c, identifier, pw)
 
 
 def _codes(html):
@@ -183,7 +189,7 @@ def _mfa_enrol(c, user_id, password=PW):
     Returns (codes, the final response)."""
     r = c.post("/auth/enrol/password", data={"password": password, "confirm": password}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/auth/enrol", r.text
-    assert "data-totp-qr" in c.get("/auth/enrol").text
+    assert "data-totp-qr" in c.get("/auth/enrol?m=app").text
     r = c.post("/auth/enrol/totp", data={"code": _code(user_id, pending=True)}, follow_redirects=False)
     assert r.status_code == 303, r.text
     return _finish(c)
@@ -203,24 +209,27 @@ def _enrol_owner(c, owner):
     r = _temp(c, owner["temp"])
     assert r.status_code == 303 and r.headers["location"] == "/auth/enrol", r.text
     codes, r = _mfa_enrol(c, owner["id"])
-    assert r.status_code == 303 and r.headers["location"] == "/account/security?notice=offer-passkey", r.text
+    assert r.status_code == 303 and r.headers["location"] == "/", r.text
     key = SoftKey()
     assert _register(c, key).status_code == 200
     return key, codes
 
 
-def _passkey_signin(c, key, user_id, identifier="owner"):
-    assert _identify(c, identifier).status_code == 303
-    r = c.post("/auth/login/id/passkey/options")
-    assert r.status_code == 200
-    return c.post("/auth/login/id/passkey/verify", json=key.get(r.text, user_id))
+def _passkey_signin(c, key, user_id, identifier="owner", password=PW):
+    """Step 1 (name + password), then step 2 with the passkey. Returns the passkey verify response."""
+    r = _step1(c, identifier, password)
+    assert r.status_code == 303 and r.headers["location"] == "/auth/login/2", r.text
+    r = c.post("/auth/login/2/passkey/options")
+    assert r.status_code == 200, r.text
+    return c.post("/auth/login/2/passkey/verify", json=key.get(r.text, user_id))
 
 
 def _password_signin(c, user_id, password=PW, identifier="owner", code=None):
-    """Identifier, then password + code in one POST."""
-    assert _identify(c, identifier).status_code == 303
-    return c.post("/auth/login/id/password", data={"password": password, "code": code if code is not None else _code(user_id)},
-                  follow_redirects=False)
+    """Step 1, then step 2 with the authenticator code. Returns step 2's response (or step 1's when the password was refused)."""
+    r = _step1(c, identifier, password)
+    if r.status_code != 303:
+        return r
+    return c.post("/auth/login/2/code", data={"code": code if code is not None else _code(user_id)}, follow_redirects=False)
 
 
 def _enrol_owner_no_passkey(c, owner):
@@ -242,7 +251,7 @@ def signed(lc, owner):
 # --- migrations / hashing -------------------------------------------------------------------------------------------------
 
 def test_migrations_apply_twice(owner):
-    for name in ("0042_local_signin.sql", "0086_signin_identifier.sql", "0087_passwordless_signin.sql", "0118_mfa_default.sql"):
+    for name in ("0042_local_signin.sql", "0086_signin_identifier.sql", "0087_passwordless_signin.sql", "0118_mfa_default.sql", "0128_signin_two_step.sql"):
         sql = open("db/migrations/" + name, encoding="utf-8").read()
         with get_cursor() as cur:
             cur.execute(sql)            # already applied once by the session fixture: IF NOT EXISTS all the way
@@ -353,9 +362,11 @@ def test_enrolment_walks_password_then_authenticator_then_codes_and_the_password
     assert la.get_user(uid)["password_hash"] is None                                       # none of that stored anything
     r = lc.post("/auth/enrol/password", data={"password": PW, "confirm": PW}, follow_redirects=False)
     assert r.status_code == 303
-    page = lc.get("/auth/enrol").text
+    page = lc.get("/auth/enrol").text                                                       # passkeys are available here: offered first
+    assert 'data-passkey="register"' in page and "Use an authenticator app instead" in page and "data-totp-qr" not in page
+    page = lc.get("/auth/enrol?m=app").text
     assert "data-totp-qr" in page and "<svg" in page and "authenticator app" in page
-    assert lc.get("/auth/enrol").text.count("data-totp-secret") == 1
+    assert lc.get("/auth/enrol?m=app").text.count("data-totp-secret") == 1
     assert lc.post("/auth/enrol/codes").status_code == 409                                  # no authenticator yet
     assert lc.post("/auth/enrol/password", data={"password": PW, "confirm": PW}, follow_redirects=False).headers["location"] == "/auth/enrol"
     r = lc.post("/auth/enrol/totp", data={"code": "000000"})                                # a wrong code: still stage totp
@@ -371,13 +382,14 @@ def test_enrolment_walks_password_then_authenticator_then_codes_and_the_password
     page = lc.post("/auth/enrol/codes").text
     codes = _codes(page)
     assert len(codes) == 10 and "data-codes-copy" in page and "data-codes-download" in page and "data-codes-saved" in page
+    assert "download=\"recovery-codes.txt\"" in page and re.search(r"<button[^>]*data-codes-continue[^>]*disabled", page)
     assert lc.post("/auth/enrol/complete", data={}).status_code == 400                    # the tick is required
     assert lc.get("/", follow_redirects=False).status_code == 302
     r = lc.post("/auth/enrol/complete", data={"saved": "on"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/account/security?notice=offer-passkey"
+    assert r.status_code == 303 and r.headers["location"] == "/"
     assert lc.get("/", follow_redirects=False).status_code == 200
     u = la.get_user(uid)
-    assert la.has_mfa(u) and u["password_hash"] and not u["password_temp"]                # the password STAYS
+    assert la.can_sign_in(u) and u["password_hash"] and not u["password_temp"]                # the password STAYS
     assert la.verify_password(u["password_hash"], PW)[0]
     with get_cursor(commit=False) as cur:
         cur.execute("SELECT count(*) AS n FROM web_sessions WHERE enrolment_only")
@@ -416,76 +428,77 @@ def test_enrolment_requires_a_discoverable_credential_and_user_verification_and_
     assert opts.get("attestation", "none") == "none"                 # no attestation is demanded: a security key is never refused
 
 
-def test_signin_options_are_always_empty_allow_credentials_whoever_the_email_is(signed):
+def test_step_two_options_name_only_this_persons_passkeys(signed):
+    other_uid, _ = _make_user("second-user")
     with get_cursor() as cur:
-        cur.execute("INSERT INTO users (oid, username, is_owner) VALUES ('o2', 'second-user', false)")
-        cur.execute("INSERT INTO users (oid, username, is_owner, disabled_at) VALUES ('o3', 'gone-user', false, now())")
-    la.set_email(signed["id"], "o@example.com")
-    shapes = []
-    for ident in ("owner", "o@example.com", "second-user", "gone-user", "nobody-at-all"):
-        c = _tc(signed["client"].app)
-        _identify(c, ident)
-        r = c.post("/auth/login/id/passkey/options")
-        o = r.json()
-        assert r.status_code == 200 and o["allowCredentials"] == [] and o["userVerification"] == "required", ident
-        assert o["hints"] == ["client-device", "hybrid"]
-        shapes.append(sorted(o))
-    assert all(s == shapes[0] for s in shapes)
+        cur.execute("UPDATE users SET password_hash = %s WHERE id = %s", (la.hash_password(PW), other_uid))
+    other_key = SoftKey()
+    opts_json, challenge = la.registration_options(la.get_user(other_uid))
+    assert la.verify_registration(other_uid, other_key.create(opts_json), challenge, "")
+    c = _tc(signed["client"].app)
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    o = c.post("/auth/login/2/passkey/options").json()
+    assert o["userVerification"] == "required" and o["hints"] == ["client-device", "hybrid"]
+    assert [d["id"] for d in o["allowCredentials"]] == [_b64u(signed["key"].cred_id)]          # theirs, and nobody else's
+    assert _b64u(other_key.cred_id) not in json.dumps(o)
 
 
-def test_identified_page_offers_the_passkey_as_an_extra_and_the_password_form_first(signed):
+def test_step_two_page_starts_the_passkey_and_offers_another_method(signed):
     c = signed["second"]
-    _identify(c)
-    page = c.get("/auth/login/id").text
-    assert 'data-passkey="authenticate"' in page and "data-auto" not in page and "Use a phone or tablet" in page and "Bluetooth" in page
-    assert page.index("data-password-form") < page.index('data-passkey="authenticate"')            # password + code is the default
-    assert "Lost your phone? Use a recovery code" in page and "6-digit code from your authenticator app" in page
+    _step1(c, "owner", PW)
+    page = c.get("/auth/login/2").text
+    assert 'data-passkey="authenticate"' in page and "data-auto" in page and "Try again" in page
+    assert "/auth/login/2/passkey/options" in page and "allowCredentials" not in page
+    assert "Use another method" in page and "data-code-form" in page and "data-recovery-form" in page
+    assert page.index("data-second-passkey") < page.index("data-another-method")
 
 
 # --- sign-in with a passkey --------------------------------------------------------------------------------------------------------
 
-def test_identifier_then_passkey_signs_in_and_amr_is_hardware(signed):
+def test_password_then_passkey_signs_in_and_amr_is_password_and_hardware(signed):
     c = signed["second"]
     r = _passkey_signin(c, signed["key"], signed["id"])
     assert r.status_code == 200 and r.json()["redirect"] == "/"
     assert c.get("/", follow_redirects=False).status_code == 200
     with get_cursor(commit=False) as cur:
         cur.execute("SELECT amr FROM web_sessions WHERE NOT enrolment_only ORDER BY id DESC LIMIT 1")
-        assert cur.fetchone()["amr"] == ["hwk", "user"]
-    assert c.get("/auth/login/id", follow_redirects=False).headers["location"] == "/auth/login"     # the flow is spent
+        assert cur.fetchone()["amr"] == ["pwd", "hwk", "user"]
+    assert c.get("/auth/login/2", follow_redirects=False).headers["location"] == "/auth/login"     # the flow is spent
 
 
-def test_a_passkey_of_another_user_does_not_sign_in_the_identified_one(signed):
-    with get_cursor() as cur:
-        cur.execute("INSERT INTO users (oid, username, is_owner) VALUES ('o2', 'second-user', false)")
+def test_a_passkey_of_another_user_does_not_pass_step_two(signed):
+    other_uid, _ = _make_user("second-user")
+    mine = SoftKey()                                          # second-user has a passkey of their own, so step 2 offers the prompt
+    opts_json, challenge = la.registration_options(la.get_user(other_uid))
+    assert la.verify_registration(other_uid, mine.create(opts_json), challenge, "")
     c = _tc(signed["client"].app)
-    _identify(c, "second-user")
-    r = c.post("/auth/login/id/passkey/options")
-    r = c.post("/auth/login/id/passkey/verify", json=signed["key"].get(r.text, signed["id"]))
+    assert _step1(c, "second-user", PW).headers["location"] == "/auth/login/2"
+    r = c.post("/auth/login/2/passkey/options")
+    assert [d["id"] for d in r.json()["allowCredentials"]] == [_b64u(mine.cred_id)]
+    r = c.post("/auth/login/2/passkey/verify", json=signed["key"].get(r.text, signed["id"]))     # the OWNER's passkey, second-user's challenge
     assert r.status_code == 401 and r.json()["error"] == "That passkey didn't work."
     assert c.get("/", follow_redirects=False).status_code == 302
+    assert la.get_user(other_uid)["totp_fail_streak"] == 1        # a wrong passkey counts toward the same streak as a wrong code
+
+
+def _at_step2(signed):
+    c = _tc(signed["client"].app)
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    return c, c.post("/auth/login/2/passkey/options")
 
 
 def test_passkey_login_refuses_replays_clones_and_strangers(signed):
-    c = _tc(signed["client"].app)
-    _identify(c)
-    r = c.post("/auth/login/id/passkey/options")
+    c, r = _at_step2(signed)
     good = signed["key"].get(r.text, signed["id"])
-    assert c.post("/auth/login/id/passkey/verify", json=good).status_code == 200
-    c2 = _tc(signed["client"].app)
-    _identify(c2)
-    r2 = c2.post("/auth/login/id/passkey/options")
-    assert c2.post("/auth/login/id/passkey/verify", json=good).status_code == 401              # a replayed assertion: wrong challenge
-    c3 = _tc(signed["client"].app)
-    _identify(c3)
-    r3 = c3.post("/auth/login/id/passkey/options")
+    assert c.post("/auth/login/2/passkey/verify", json=good).status_code == 200
+    c2, _r2 = _at_step2(signed)
+    assert c2.post("/auth/login/2/passkey/verify", json=good).status_code == 401              # a replayed assertion: wrong challenge
+    c3, r3 = _at_step2(signed)
     clone = signed["key"].get(r3.text, signed["id"], count=1)                                   # counter didn't advance
-    assert c3.post("/auth/login/id/passkey/verify", json=clone).status_code == 401
-    c4 = _tc(signed["client"].app)
-    _identify(c4)
-    r4 = c4.post("/auth/login/id/passkey/options")
-    assert c4.post("/auth/login/id/passkey/verify", json=SoftKey().get(r4.text, signed["id"], count=5)).status_code == 401   # unknown key
-    assert c4.post("/auth/login/id/passkey/verify", json=signed["key"].get(r4.text, signed["id"], origin="https://evil.example")).status_code == 401
+    assert c3.post("/auth/login/2/passkey/verify", json=clone).status_code == 401
+    c4, r4 = _at_step2(signed)
+    assert c4.post("/auth/login/2/passkey/verify", json=SoftKey().get(r4.text, signed["id"], count=5)).status_code == 401   # unknown key
+    assert c4.post("/auth/login/2/passkey/verify", json=signed["key"].get(r4.text, signed["id"], origin="https://evil.example")).status_code == 401
 
 
 def test_an_existing_credential_made_without_resident_key_required_still_signs_in(lc, owner):
@@ -496,16 +509,16 @@ def test_an_existing_credential_made_without_resident_key_required_still_signs_i
     o = json.loads(options_json)
     o["authenticatorSelection"]["residentKey"] = "preferred"                    # what the old code asked for
     assert la.verify_registration(owner["id"], key.create(json.dumps(o)), challenge, "Bitwarden")
-    la.clear_password(owner["id"])
+    la.set_chosen_password(owner["id"], PW)
     c = _tc(lc.app)
     assert _passkey_signin(c, key, owner["id"]).status_code == 200
-    assert c.get("/", follow_redirects=False).status_code in (200, 302)          # the one-time "add a backup" nudge may redirect
+    assert c.get("/", follow_redirects=False).status_code == 200
 
 
 def test_passkey_signin_keeps_the_password(lc, owner):
     """#976: the password stays when a passkey is added or used (it was wiped under #809)."""
     _enrol_owner(lc, owner)
-    assert la.has_mfa(la.get_user(owner["id"]))
+    assert la.can_sign_in(la.get_user(owner["id"]))
     c = _tc(lc.app)
     key = SoftKey()
     options_json, challenge = la.registration_options(la.get_user(owner["id"]))
@@ -515,22 +528,26 @@ def test_passkey_signin_keeps_the_password(lc, owner):
 
 
 def test_passkeys_are_off_without_https_but_the_password_and_code_form_is_there(lc, monkeypatch, owner):
+    _make_mfa(owner["id"])
     monkeypatch.setattr(config, "PUBLIC_URL", "http://crewboss.example.com")
     c = _tc(lc.app, base_url="http://crewboss.example.com")
-    _identify(c)
-    assert c.post("/auth/login/id/passkey/options").status_code == 403
-    page = c.get("/auth/login/id").text
-    assert "data-passkey=" not in page and "data-password-form" in page and "6-digit code" in page
+    assert "data-transition-link" not in c.get("/auth/login").text                 # no transitional passkey link where passkeys can't work
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    assert c.post("/auth/login/2/passkey/options").status_code == 403
+    page = c.get("/auth/login/2").text
+    assert "data-passkey=" not in page and "data-code-form" in page and "6-digit code" in page and "Use another method" in page
 
 
 def test_auth_passkeys_off_hides_passkeys_everywhere(lc, monkeypatch, owner):
+    _make_mfa(owner["id"])
     monkeypatch.setattr(config, "AUTH_PASSKEYS", "off", raising=False)
     from app import front_door
     monkeypatch.setattr(front_door, "passkeys_enabled_setting", lambda: False)
     c = _tc(lc.app)
-    _identify(c)
-    assert c.post("/auth/login/id/passkey/options").status_code == 403
-    assert "data-passkey=" not in c.get("/auth/login/id").text
+    assert "data-passkey=" not in c.get("/auth/login").text and "data-transition-link" not in c.get("/auth/login").text
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    assert c.post("/auth/login/2/passkey/options").status_code == 403
+    assert "data-passkey=" not in c.get("/auth/login/2").text
 
 
 def test_passkey_name_comes_from_the_aaguid_where_known():
@@ -545,18 +562,18 @@ def test_passkey_name_comes_from_the_aaguid_where_known():
 
 def test_account_page_offers_the_passkey_upgrade_and_says_where_one_can_live(signed):
     page = signed["client"].get("/account/security").text
-    assert "Passwordless sign-in with a passkey" in page and "optional" in page and "QR code" in page
+    assert "Passkeys" in page and "second step" in page and "QR code" in page and "Passwordless" not in page
 
 
 # --- the sign-in page: password + code, generic failures ---------------------------------------------------------------------------------------
 
-def test_login_page_shows_password_code_and_the_recovery_link_for_everyone(signed):
-    for who in ("owner", "nobody-here"):
-        c = _tc(signed["client"].app)
-        _identify(c, who)
-        page = c.get("/auth/login/id").text
-        assert "data-password-form" in page and "6-digit code from your authenticator app" in page
-        assert "Lost your phone? Use a recovery code" in page and "data-passkey=\"authenticate\"" in page
+def test_login_page_is_one_form_with_name_and_password_for_everyone(signed):
+    pages = [_tc(signed["client"].app).get("/auth/login").text for _ in range(2)]
+    assert pages[0] == pages[1]
+    page = pages[0]
+    assert 'name="identifier"' in page and 'name="password"' in page and "data-password-form" in page
+    assert "6-digit code" not in page and "Recovery code" not in page             # those are step 2's
+    assert page.count("btn-primary") == 1                                           # one primary button
 
 
 def test_password_and_code_signs_in_and_amr_is_pwd_otp(signed):
@@ -571,31 +588,34 @@ def test_password_and_code_signs_in_and_amr_is_pwd_otp(signed):
 
 
 def test_every_way_to_fail_is_the_same_answer(signed):
-    """No such person, a disabled one, a passkey-only one, a wrong password, a wrong code and a reused code all look alike."""
-    uid = signed["id"]
+    """No such person, a disabled one, a passkey-only one, a password with no second factor and a wrong password all look alike."""
     app = signed["client"].app
     pk_only, _ = _make_user("passkeyonly")
     la.clear_password(pk_only)
+    no_second, _ = _make_user("nosecond")
+    with get_cursor() as cur:
+        cur.execute("UPDATE users SET totp_confirmed_at = NULL, totp_secret_enc = NULL WHERE id = %s", (no_second,))
     disabled, _ = _make_user("gone")
     with get_cursor() as cur:
         cur.execute("UPDATE users SET disabled_at = now() WHERE id = %s", (disabled,))
-    attempts = [("owner", PW, "000000"), ("owner", "wrong password here", "CODE"), ("nobody", PW, "123456"),
-                ("passkeyonly", PW, "123456"), ("gone", PW, "123456")]
+    attempts = [("owner", "wrong password here"), ("nobody", PW), ("passkeyonly", PW), ("nosecond", PW), ("gone", PW)]
     outs = []
-    for who, pw, code in attempts:
+    for who, pw in attempts:
         c = _tc(app)
-        _identify(c, who)
-        r = c.post("/auth/login/id/password", data={"password": pw, "code": _code(uid) if code == "CODE" else code}, follow_redirects=False)
-        assert r.status_code == 401 and web_auth.session_cookie_name() not in c.cookies
-        outs.append(re.sub(r"<strong data-identifier>.*?</strong>", "", r.text))
+        r = _step1(c, who, pw)
+        assert r.status_code == 401 and web_auth.session_cookie_name() not in c.cookies and _flow_cookie_name() not in c.cookies
+        outs.append(re.sub(r'value="[^"]*"', "", r.text))
     assert len(set(outs)) == 1 and "Those sign-in details didn" in outs[0]
 
 
-def test_a_right_password_with_no_code_does_not_sign_in(signed):
+def test_a_right_password_alone_does_not_sign_in(signed):
     c = _tc(signed["client"].app)
-    _identify(c)
-    assert c.post("/auth/login/id/password", data={"password": PW, "code": ""}, follow_redirects=False).status_code == 401
-    assert c.post("/auth/login/id/password", data={"password": PW}, follow_redirects=False).status_code == 401
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"                # step 1 opens step 2 and nothing else
+    assert c.get("/", follow_redirects=False).status_code == 302
+    assert web_auth.session_cookie_name() not in c.cookies
+    assert c.post("/auth/login/2/code", data={"code": ""}, follow_redirects=False).status_code == 401
+    assert c.post("/auth/login/2/code", data={}, follow_redirects=False).status_code == 401
+    assert web_auth.session_cookie_name() not in c.cookies
 
 
 def test_a_totp_code_is_spent_by_sign_in_and_cannot_be_replayed_at_sign_in_or_step_up(signed):
@@ -613,12 +633,10 @@ def test_a_totp_code_is_spent_by_sign_in_and_cannot_be_replayed_at_sign_in_or_st
     assert "data-reauth" not in c.get("/account/security").text                                # fresh again
 
 
-def test_a_wrong_code_does_not_burn_the_real_one(signed):
+def test_a_wrong_password_does_not_burn_the_real_code(signed):
     uid = signed["id"]
     code = _code(uid)
-    c = _tc(signed["client"].app)
-    _identify(c)
-    assert c.post("/auth/login/id/password", data={"password": "wrong password here", "code": code}).status_code == 401
+    assert _password_signin(_tc(signed["client"].app), uid, password="wrong password here", code=code).status_code == 401
     assert _password_signin(_tc(signed["client"].app), uid, code=code).status_code == 303        # the code was not spent by the bad password
 
 
@@ -630,39 +648,23 @@ def test_a_reauth_code_is_totp_only_never_a_recovery_code(signed):
     assert r.status_code == 401 and la.recovery_codes_left(signed["id"]) == 10
 
 
-def test_the_failure_limits_apply_to_the_combined_sign_in(signed):
+def test_the_failure_limits_apply_at_step_one(signed):
     app = signed["client"].app
     for _ in range(la.USER_THRESHOLD):
-        c = _tc(app)
-        _identify(c)
-        assert c.post("/auth/login/id/password", data={"password": "wrong password here", "code": "000000"}).status_code == 401
-    c = _tc(app)
-    _identify(c)
-    assert c.post("/auth/login/id/password", data={"password": PW, "code": _code(signed["id"])}).status_code == 429   # even the right ones wait
+        assert _step1(_tc(app), "owner", "wrong password here").status_code == 401
+    assert _step1(_tc(app), "owner", PW).status_code == 429                                       # even the right one waits
 
 
-def test_a_passkey_only_user_can_still_sign_in_by_passkey_and_gets_the_backup_nudge_once(lc, owner):
-    """Existing users are never locked out: a passkey and no password + authenticator still works, with a one-time nudge."""
-    key = SoftKey()
-    options_json, challenge = la.registration_options(la.get_user(owner["id"]))
-    assert la.verify_registration(owner["id"], key.create(options_json), challenge, "")
-    la.clear_password(owner["id"])
-    r = _passkey_signin(lc, key, owner["id"])
-    assert r.status_code == 200 and r.json()["redirect"] == "/account/security?notice=add-backup"
-    page = lc.get("/account/security?notice=add-backup").text
-    assert "Add a password and authenticator app" in page or "add a password and authenticator app" in page.lower()
-    assert _passkey_signin(_tc(lc.app), key, owner["id"]).json()["redirect"] == "/"            # not again
-
-
-def test_the_last_passkey_may_go_only_when_there_is_a_password_and_authenticator(lc, owner):
+def test_the_last_second_factor_may_not_go(lc, owner):
     key = SoftKey()
     options_json, challenge = la.registration_options(la.get_user(owner["id"]))
     la.verify_registration(owner["id"], key.create(options_json), challenge, "")
     only = la.list_passkeys(owner["id"])[0]["id"]
-    la.clear_password(owner["id"])
-    assert not la.remove_passkey(owner["id"], only)                                            # it is their only way in
+    la.set_chosen_password(owner["id"], PW)
+    assert not la.remove_passkey(owner["id"], only)                                            # it is their only second factor
     _make_mfa(owner["id"])
-    assert la.remove_passkey(owner["id"], only)
+    assert la.remove_passkey(owner["id"], only)                                                # an authenticator app remains
+    assert not la.remove_totp(owner["id"])                                                     # and now THAT is the last one
 
 
 def test_passkeys_are_stamped_with_their_rp_id_and_a_foreign_one_is_refused(lc, owner):
@@ -674,8 +676,10 @@ def test_passkeys_are_stamped_with_their_rp_id_and_a_foreign_one_is_refused(lc, 
         assert cur.fetchone()["rp_id"] == HOST
     with get_cursor() as cur:
         cur.execute("UPDATE webauthn_credentials SET rp_id = 'other.example.org' WHERE user_id = %s", (owner["id"],))
-    la.clear_password(owner["id"])
-    assert _passkey_signin(lc, key, owner["id"]).status_code == 401                              # made for another address
+    la.set_chosen_password(owner["id"], PW)
+    assert _step1(lc, "owner", PW).headers["location"] == "/auth/login/2"
+    assert lc.post("/auth/login/2/passkey/options").status_code == 404                         # none of their passkeys works at this address
+    assert la.passkey_ids_for(owner["id"], HOST) == []
     with get_cursor() as cur:
         cur.execute("UPDATE webauthn_credentials SET rp_id = NULL WHERE user_id = %s", (owner["id"],))
     assert la.backfill_rp_id() == 1
@@ -690,52 +694,33 @@ def test_the_stepup_info_says_whether_a_passkey_is_offered(signed):
     assert _tc(signed["client"].app).get("/account/security/stepup-info", follow_redirects=False).status_code in (302, 401)
 
 
-# --- adding the password + authenticator backup from the account page ----------------------------------------------------------------------------
-
-def test_a_passkey_only_person_adds_a_password_and_authenticator_backup(lc, owner):
-    key = SoftKey()
-    options_json, challenge = la.registration_options(la.get_user(owner["id"]))
-    la.verify_registration(owner["id"], key.create(options_json), challenge, "")
-    la.clear_password(owner["id"])
-    assert _passkey_signin(lc, key, owner["id"]).status_code == 200
-    assert lc.post("/account/security/password", data={"password": "short", "confirm": "short"}).status_code == 400
-    assert lc.post("/account/security/password", data={"password": PW, "confirm": PW}, follow_redirects=False).status_code == 303
-    assert not la.has_mfa(la.get_user(owner["id"]))                                              # a password alone signs nobody in
-    page = lc.post("/account/security/authenticator/start").text
-    assert "data-totp-qr" in page
-    assert lc.post("/account/security/authenticator/confirm", data={"code": "000000"}).status_code == 400
-    r = lc.post("/account/security/authenticator/confirm", data={"code": _code(owner["id"], pending=True)})
-    assert r.status_code == 200 and len(_codes(r.text)) == 10
-    assert la.has_mfa(la.get_user(owner["id"]))
-    assert _password_signin(_tc(lc.app), owner["id"]).status_code == 303
-
+# --- (the transitional passkey-only path and the two-step branches are in tests/test_signin_two_step.py) ------------------------------------------
 
 # --- recovery codes -----------------------------------------------------------------------------------------------------------------------
 
-def test_recovery_code_signs_in_once_into_a_new_password_and_authenticator(signed):
+def test_recovery_code_signs_in_once_into_a_new_second_factor_and_new_codes(signed):
     c = signed["second"]
     uid = signed["id"]
     old_secret = la.decrypt_secret(la.get_user(uid)["totp_secret_enc"])
-    _identify(c)
-    r = c.post("/auth/login/id/recovery", data={"code": signed["codes"][0].upper()}, follow_redirects=False)
+    assert _step1(c, "owner", PW).headers["location"] == "/auth/login/2"
+    r = c.post("/auth/login/2/recovery", data={"code": signed["codes"][0].upper()}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/auth/enrol"
     page = c.get("/auth/enrol").text
-    assert "recovery code is used up" in page and "data-current-password" in page and "Reset sign-in" in page and 'name="password"' not in page
+    assert "recovery code is used up" in page and "new second factor" in page and 'name="password"' not in page and "data-current-password" not in page
     assert c.get("/", follow_redirects=False).headers["location"] == "/auth/enrol"            # nothing else is reachable
     assert c.get("/account/security", follow_redirects=False).headers["location"] == "/auth/enrol"
     with get_cursor(commit=False) as cur:
         cur.execute("SELECT enrol_kind, enrol_stage, amr FROM web_sessions WHERE enrolment_only")
         row = cur.fetchone()
-    assert row["enrol_kind"] == "recovery" and row["enrol_stage"] == "password"
+    assert row["enrol_kind"] == "recovery" and row["enrol_stage"] == "totp"              # the password was proved at step 1
     other = _tc(c.app)                                                                          # the code is consumed
-    _identify(other)
-    assert other.post("/auth/login/id/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 401
+    assert _step1(other, "owner", PW).headers["location"] == "/auth/login/2"
+    assert other.post("/auth/login/2/recovery", data={"code": signed["codes"][0]}, follow_redirects=False).status_code == 401
     assert la.recovery_codes_left(uid) == 9
-    assert c.post("/auth/enrol/codes").status_code == 409                                      # the earlier stages first
-    # q828: the current password is REQUIRED (a new one cannot be chosen here)
-    assert c.post("/auth/enrol/password", data={"password": "a-brand-new-password-1", "confirm": "a-brand-new-password-1"}).status_code == 400
-    r = c.post("/auth/enrol/password", data={"current": PW}, follow_redirects=False)
-    assert r.status_code == 303
+    assert c.post("/auth/enrol/codes").status_code == 409                                      # the new second factor first
+    assert c.post("/auth/enrol/password", data={"password": "a-brand-new-password-1", "confirm": "a-brand-new-password-1"},
+                  follow_redirects=False).headers["location"] == "/auth/enrol"                 # the password stage is not for them
+    assert la.verify_password(la.get_user(uid)["password_hash"], PW)[0]
     assert c.post("/auth/enrol/totp", data={"code": _code(uid)}).status_code == 400            # the OLD authenticator's code is not accepted
     r = c.post("/auth/enrol/totp", data={"code": _code(uid, pending=True)}, follow_redirects=False)
     assert r.status_code == 303
@@ -744,20 +729,10 @@ def test_recovery_code_signs_in_once_into_a_new_password_and_authenticator(signe
     assert r.status_code == 303
     assert c.get("/", follow_redirects=False).status_code == 200
     third = _tc(c.app)                                                                          # the OLD codes are void now
-    _identify(third)
-    assert third.post("/auth/login/id/recovery", data={"code": signed["codes"][1]}, follow_redirects=False).status_code == 401
+    assert _step1(third, "owner", PW).headers["location"] == "/auth/login/2"
+    assert third.post("/auth/login/2/recovery", data={"code": signed["codes"][1]}, follow_redirects=False).status_code == 401
     assert la.recovery_codes_left(uid) == 10
     assert _password_signin(_tc(c.app), uid).status_code == 303
-
-
-def test_a_wrong_recovery_code_and_an_unknown_email_look_the_same(signed):
-    a, b = signed["second"], _tc(signed["client"].app)
-    _identify(a, "owner")
-    _identify(b, "no-such-person")
-    ra = a.post("/auth/login/id/recovery", data={"code": "aaaa-bbbb-cccc-dddd"})
-    rb = b.post("/auth/login/id/recovery", data={"code": "aaaa-bbbb-cccc-dddd"})
-    assert ra.status_code == rb.status_code == 401
-    assert re.sub(r"<strong data-identifier>.*?</strong>", "", ra.text) == re.sub(r"<strong data-identifier>.*?</strong>", "", rb.text)
 
 
 # --- an old user with a chosen password + authenticator and no passkey just signs in the normal way ------------------------------------------------
@@ -787,13 +762,13 @@ def test_a_pre_809_person_with_password_and_authenticator_signs_in_normally(lc, 
     assert lc.get("/", follow_redirects=False).status_code == 200
 
 
-def test_a_chosen_password_does_not_work_without_an_authenticator(lc, owner):
+def test_a_chosen_password_does_not_work_without_a_second_factor(lc, owner):
     _make_mfa(owner["id"])
     with get_cursor() as cur:
         cur.execute("UPDATE users SET totp_confirmed_at = NULL WHERE id = %s", (owner["id"],))
-    _identify(lc)
-    assert lc.post("/auth/login/id/password", data={"password": PW, "code": "123456"}, follow_redirects=False).status_code == 401
-    assert web_auth.session_cookie_name() not in lc.cookies
+    r = _step1(lc, "owner", PW)
+    assert r.status_code == 401 and "Those sign-in details didn" in r.text
+    assert web_auth.session_cookie_name() not in lc.cookies and _flow_cookie_name() not in lc.cookies
 
 
 def test_the_migration_clears_the_password_of_anyone_with_a_passkey(lc, owner):
@@ -810,24 +785,15 @@ def test_the_migration_clears_the_password_of_anyone_with_a_passkey(lc, owner):
 # --- no enumeration; the same answer and timing for an unknown email --------------------------------------------------------------------------
 
 def _skeleton(html):
-    return re.sub(r"<strong data-identifier>.*?</strong>", "", html)
+    return re.sub(r'value="[^"]*"', "", re.sub(r"<strong data-identifier>.*?</strong>", "", html))
 
 
 def test_unknown_identifier_gets_the_same_pages_and_failures(lc, owner):
     known, unknown = _tc(lc.app), _tc(lc.app)
-    ra, rb = _identify(known, "owner"), _identify(unknown, "nobody-here@example.com")
-    assert (ra.status_code, ra.headers["location"]) == (rb.status_code, rb.headers["location"]) == (303, "/auth/login/id")
-    assert _skeleton(known.get("/auth/login/id").text) == _skeleton(unknown.get("/auth/login/id").text)
-    pa = known.post("/auth/login/id/password", data={"password": "wrong wrong wrong"})
-    pb = unknown.post("/auth/login/id/password", data={"password": "wrong wrong wrong"})
+    pa = _step1(known, "owner", "wrong wrong wrong")
+    pb = _step1(unknown, "nobody-here@example.com", "wrong wrong wrong")
     assert pa.status_code == pb.status_code == 401 and _skeleton(pa.text) == _skeleton(pb.text)
-    oa, ob = known.post("/auth/login/id/passkey/options"), unknown.post("/auth/login/id/passkey/options")
-    assert oa.status_code == ob.status_code == 200
-    strip = lambda t: {k: v for k, v in json.loads(t).items() if k != "challenge"}
-    assert strip(oa.text) == strip(ob.text)
-    va = known.post("/auth/login/id/passkey/verify", json={"id": "x", "rawId": "x"})
-    vb = unknown.post("/auth/login/id/passkey/verify", json={"id": "x", "rawId": "x"})
-    assert va.status_code == vb.status_code == 401 and va.json() == vb.json()
+    assert "Those sign-in details didn" in pa.text
 
 
 def test_unknown_and_disabled_users_still_cost_a_password_hash(lc, owner, monkeypatch):
@@ -845,16 +811,14 @@ def test_unknown_and_disabled_users_still_cost_a_password_hash(lc, owner, monkey
     monkeypatch.setattr(la, "_hasher", lambda: Spy())
     for ident in ("ghost", "owner"):
         c = _tc(lc.app)
-        _identify(c, ident)
         calls.clear()
-        c.post("/auth/login/id/password", data={"password": "whatever password"})
+        _step1(c, ident, "whatever password")
         assert len(calls) == 1, ident
     with get_cursor() as cur:
         cur.execute("UPDATE users SET disabled_at = now()")
     c = _tc(lc.app)
-    _identify(c)
     calls.clear()
-    assert c.post("/auth/login/id/password", data={"password": owner["temp"]}).status_code == 401
+    assert _step1(c, "owner", owner["temp"]).status_code == 401
     assert len(calls) == 1 and la.get_user(owner["id"])["password_hash"]                       # refused, and not spent
 
 
@@ -863,21 +827,15 @@ def test_unknown_and_disabled_users_still_cost_a_password_hash(lc, owner, monkey
 def test_the_limit_is_keyed_on_the_resolved_user_so_email_and_username_share_one_counter(lc, owner):
     la.set_email(owner["id"], "boss@example.com")
     for _ in range(la.USER_THRESHOLD):
-        c = _tc(lc.app)
-        _identify(c, "boss@example.com")                      # typed as the EMAIL
-        assert c.post("/auth/login/id/password", data={"password": "wrong wrong wrong"}).status_code == 401
-    c = _tc(lc.app)
-    assert _identify(c, "owner").status_code == 303            # the identifier step never shows a per-person lock (no email↔username oracle)
-    r = c.post("/auth/login/id/password", data={"password": "wrong wrong wrong"})
-    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0   # typed as the USERNAME: the same person, so the same wait
+        assert _step1(_tc(lc.app), "boss@example.com", "wrong wrong wrong").status_code == 401       # typed as the EMAIL
+    r = _step1(_tc(lc.app), "owner", "wrong wrong wrong")
+    assert r.status_code == 429 and int(r.headers["retry-after"]) > 0       # typed as the USERNAME: the same person, so the same wait
 
 
 def test_failures_back_off_then_even_the_right_password_waits(lc, owner):
     for _ in range(la.USER_THRESHOLD):
-        _identify(lc)
-        assert lc.post("/auth/login/id/password", data={"password": "wrong wrong wrong"}).status_code == 401
-    _identify(lc)
-    r = lc.post("/auth/login/id/password", data={"password": owner["temp"]})
+        assert _step1(lc, "owner", "wrong wrong wrong").status_code == 401
+    r = _step1(lc, "owner", owner["temp"])
     assert r.status_code == 429 and "Too many attempts" in r.text
     assert la.get_user(owner["id"])["password_hash"]                                            # and the temporary password was not spent
 
@@ -897,41 +855,38 @@ def test_backoff_doubles(owner):
     assert la.lockout_seconds([(key, la.USER_THRESHOLD)]) == 0
 
 
-def test_rate_limits_cover_the_identifier_step_and_do_not_depend_on_the_name_existing(lc, owner):
+def _passkey_first(c, identifier="owner", **kw):
+    return c.post("/auth/login/passkey-first", data={"identifier": identifier, "next": "/"}, follow_redirects=False, **kw)
+
+
+def test_rate_limits_cover_the_transitional_start_and_do_not_depend_on_the_name_existing(lc, owner):
     for i in range(la.ID_STEP_THRESHOLD):
-        assert _identify(lc, f"nobody{i}").status_code == 303
-    assert _identify(lc, "owner").status_code == 429
-    assert _identify(lc, "owner", headers={"x-forwarded-for": "203.0.113.77"}).status_code == 303   # another address is unaffected
+        assert _passkey_first(lc, f"nobody{i}").status_code == 303
+    assert _passkey_first(lc, "owner").status_code == 429
+    assert _passkey_first(lc, "owner", headers={"x-forwarded-for": "203.0.113.77"}).status_code == 303   # another address is unaffected
 
 
 def test_failures_from_one_address_do_not_lock_the_owner_out_elsewhere(lc, owner):
     attacker = {"x-forwarded-for": "198.51.100.7"}
     for _ in range(la.USER_THRESHOLD):
-        c = _tc(lc.app)
-        _identify(c, headers=attacker)
-        c.post("/auth/login/id/password", data={"password": "wrong wrong wrong"}, headers=attacker)
-    c = _tc(lc.app)
-    _identify(c, headers=attacker)
-    assert c.post("/auth/login/id/password", data={"password": "wrong wrong wrong"}, headers=attacker).status_code == 429
-    c = _tc(lc.app)
-    _identify(c, headers={"x-forwarded-for": "192.0.2.44"})
-    assert c.post("/auth/login/id/password", data={"password": owner["temp"]}, headers={"x-forwarded-for": "192.0.2.44"}).status_code != 429
+        _step1(_tc(lc.app), "owner", "wrong wrong wrong", headers=attacker)
+    assert _step1(_tc(lc.app), "owner", "wrong wrong wrong", headers=attacker).status_code == 429
+    assert _step1(_tc(lc.app), "owner", owner["temp"], headers={"x-forwarded-for": "192.0.2.44"}).status_code != 429
 
 
 def test_the_per_username_ceiling_stops_a_spread_out_guess(lc, owner):
     with get_cursor() as cur:
         for _ in range(la.USER_CEILING):
             cur.execute("INSERT INTO login_attempts (key) VALUES (%s)", (la.user_key("owner"),))
-    other = {"x-forwarded-for": "192.0.2.45"}
-    assert _identify(lc, "owner", headers=other).status_code == 303          # the identifier step shows nothing
-    assert lc.post("/auth/login/id/password", data={"password": owner["temp"]}, headers=other).status_code == 429   # the credential step waits
+    assert _step1(lc, "owner", owner["temp"], headers={"x-forwarded-for": "192.0.2.45"}).status_code == 429
 
 
 def test_flow_dies_after_five_wrong_answers(lc, owner):
-    _identify(lc)
+    _make_mfa(owner["id"])
+    assert _step1(lc, "owner", PW).headers["location"] == "/auth/login/2"
     for _ in range(5):
-        lc.post("/auth/login/id/recovery", data={"code": "aaaa-bbbb-cccc-dddd"})
-    assert lc.get("/auth/login/id", follow_redirects=False).headers["location"] == "/auth/login"
+        lc.post("/auth/login/2/recovery", data={"code": "aaaa-bbbb-cccc-dddd"})
+    assert lc.get("/auth/login/2", follow_redirects=False).headers["location"] == "/auth/login"
 
 
 def test_xff_is_believed_only_from_a_trusted_peer(monkeypatch):
@@ -1038,18 +993,18 @@ def test_gate_open_paths_in_local_mode(lc):
     assert r.status_code == 401 and r.headers["HX-Redirect"].startswith("/auth/login")
 
 
-def test_login_page_asks_for_one_field_and_says_when_there_is_no_owner(lc):
+def test_login_page_asks_for_name_and_password_and_says_when_there_is_no_owner(lc):
     page = lc.get("/auth/login").text
-    assert 'name="identifier"' in page and "Email or username" in page and 'name="password"' not in page and "data-no-owner" in page
+    assert 'name="identifier"' in page and "Email or username" in page and 'name="password"' in page and "data-no-owner" in page
     la.create_owner("owner")
     assert "data-no-owner" not in lc.get("/auth/login").text
 
 
 def test_local_routes_do_not_exist_in_oidc_mode(lc, monkeypatch):
     monkeypatch.setattr(config, "AUTH_SETTING", "oidc")
-    assert lc.post("/auth/login/identify", data={"identifier": "x"}, follow_redirects=False).status_code == 404
+    assert lc.post("/auth/login/password", data={"identifier": "x", "password": "y"}, follow_redirects=False).status_code == 404
     assert lc.get("/auth/enrol", follow_redirects=False).status_code == 404
-    assert lc.get("/auth/login/id", follow_redirects=False).status_code == 404
+    assert lc.get("/auth/login/2", follow_redirects=False).status_code == 404
 
 
 def test_signed_in_user_row_for_a_local_user(signed):
@@ -1069,7 +1024,7 @@ def test_every_new_post_is_covered_by_the_origin_guard(lc):
         concrete = path.replace("{cred_id}", "1").replace("{session_id}", "1")
         assert origin_guard.rejection_reason("POST", concrete, {"origin": "https://evil.example"}), path
         assert origin_guard.rejection_reason("POST", concrete, {"sec-fetch-site": "cross-site"}), path
-    assert lc.post("/auth/login/identify", data={"identifier": "owner"}, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert lc.post("/auth/login/password", data={"identifier": "owner", "password": "x"}, headers={"Origin": "https://evil.example"}).status_code == 403
     assert lc.post("/account/security/signout-everywhere", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
 
 
@@ -1078,10 +1033,10 @@ def test_every_new_post_is_covered_by_the_origin_guard(lc):
 def test_the_last_passkey_cannot_be_removed_but_one_of_two_can(lc, owner):
     key, _codes_ = _enrol_owner(lc, owner)
     only = la.list_passkeys(owner["id"])[0]["id"]
-    with get_cursor() as cur:                                         # no password + authenticator: the passkey is the only way in
-        cur.execute("UPDATE users SET password_hash = NULL WHERE id = %s", (owner["id"],))
+    with get_cursor() as cur:                                         # no authenticator app: the passkey is the only second factor
+        cur.execute("UPDATE users SET totp_secret_enc = NULL, totp_confirmed_at = NULL WHERE id = %s", (owner["id"],))
     r = lc.post(f"/account/security/passkeys/{only}/remove", follow_redirects=False)
-    assert r.status_code == 400 and la.passkey_count(owner["id"]) == 1
+    assert r.status_code == 400 and la.passkey_count(owner["id"]) == 1 and "only second factor" in r.text
     opts = lc.post("/auth/enrol/passkey/options")
     assert opts.status_code == 200
     k2 = SoftKey()
@@ -1106,8 +1061,8 @@ def test_adding_a_passkey_and_new_codes_need_a_fresh_confirmation(signed):
     new_codes = _codes(r.text)
     assert r.status_code == 200 and len(new_codes) == 10 and not set(new_codes) & set(signed["codes"])
     third = _tc(c.app)
-    _identify(third)
-    assert third.post("/auth/login/id/recovery", data={"code": signed["codes"][0]}).status_code == 401      # the old set is void
+    assert _step1(third, "owner", PW).headers["location"] == "/auth/login/2"
+    assert third.post("/auth/login/2/recovery", data={"code": signed["codes"][0]}).status_code == 401      # the old set is void
     with get_cursor() as cur:                                                                         # and a passkey tap also confirms
         cur.execute("UPDATE web_sessions SET second_factor_at = now() - interval '6 minutes'")
     opts = c.post("/account/security/passkey/options")

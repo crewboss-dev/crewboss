@@ -95,20 +95,23 @@ Open the address the installer printed (it ends in `/auth/login`).
 
 1. Enter the username (`owner` unless you chose another) and the one-time password. It works once and expires after 24 hours.
 2. Choose your own password: 12 to 128 characters. Crewboss refuses a common password; there are no other rules.
-3. Scan the QR code with your authenticator app (a free phone app that shows a new 6-digit code every 30 seconds: Google Authenticator,
-   Microsoft Authenticator, Authy or a password manager; install it before you open this page), then type the 6 digits it shows. If you can't
-   scan, type the key shown under "Can't scan it?" into the app. A new password or authenticator signs you out everywhere else. If you get
-   locked out by wrong codes, see the recovery paragraph below.
-4. Save the recovery codes it shows you somewhere safe (a password manager or a printout). Each works once.
+3. Add a second factor. Where passkeys work (your own web address with a padlock, or localhost) Crewboss offers a passkey first. Otherwise, or
+   if you choose "Use an authenticator app instead", scan the QR code with your authenticator app (a free phone app that shows a new 6-digit code
+   every 30 seconds: Google Authenticator, Microsoft Authenticator, Authy or a password manager; install it before you open this page), then type
+   the 6 digits it shows. If you can't scan, type the key shown under "Can't scan it?" into the app. A new password or second factor signs you out
+   everywhere else. If you get locked out by wrong codes, see the recovery paragraph below.
+4. Download the recovery codes it shows you and keep the file somewhere safe (a password manager is ideal). Each code works once. Crewboss only
+   lets you carry on after you have downloaded or copied them and ticked "I've saved them".
 
-From then on you sign in with your password and a 6-digit code from the app. This is the same in every mode. If you lose your
-phone, use a recovery code (it also asks for your current password, then you set up a new authenticator app and get new recovery codes). If you lose the phone and the password, or all your recovery codes, run `./crewboss reset-owner` on the server for a new one-time password; it wipes every
+From then on sign-in has two steps: your username and password, then your passkey (it opens by itself; **Use another method** shows the
+authenticator code and the recovery code) or, with no passkey, the 6-digit code from the app. This is the same in every mode. If you lose your
+phone, use a recovery code at the second step (you then set up a new second factor and get new recovery codes). If you lose the phone and the password, or all your recovery codes, run `./crewboss reset-owner` on the server for a new one-time password; it wipes every
 way the owner signed in (password, authenticator, passkeys and recovery codes), so you set them all up again. An admin's **Reset sign-in**
 on the Users page does the same for another person. (The exact lockout limits are in [threat-model.md](threat-model.md).)
 
 Sensitive actions (keys, roles, servers, the Front door) ask you to confirm again with a **fresh** 6-digit code. Crewboss never accepts
-the code you just used, so wait for the app to show the next one. If you added a passkey but no password, Crewboss asks you once to add a
-password and authenticator app as a backup.
+the code you just used, so wait for the app to show the next one. If you signed in before with a passkey and no password, use "First time
+since the sign-in change? Use your passkey" on the sign-in page once; Crewboss then asks you to choose a password.
 
 To add other people, open **Users** (avatar menu): give a username and a role, and hand over the one-time temporary password.
 
@@ -223,8 +226,8 @@ This is for when you want a padlock instead of the one-time browser warning, or 
 3. **Check and switch on.** Press **Check**; it tells you in plain words what works. Then **Switch on**. If anything fails, nothing is
    changed and the card says why. The old network address keeps working.
 
-What you get: no browser warning, and the option of **passwordless sign-in with a passkey** (your fingerprint, face or phone instead of
-a password and a code). It is optional: password plus authenticator app is the default, and passkeys become available once you have your own web address with a
+What you get: no browser warning, and the option of a **passkey** (your fingerprint, face or phone) as the second step
+after your password, instead of typing a code. It is optional: the authenticator app is the default second factor, and passkeys become available once you have your own web address with a
 signed certificate. Each person can then add a passkey in their account security page. For an install facing the internet, we recommend it.
 
 Another way to get a padlock, not built in yet: Caddy can also prove you own the address through your DNS provider, which needs no open

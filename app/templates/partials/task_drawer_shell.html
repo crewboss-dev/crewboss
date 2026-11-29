@@ -4,6 +4,7 @@
    (js/pagenav.js), so writes inside it answer with the full-page layout, a refresh or a shared link shows the task, and Back / Esc / the
    exit button closes it and leaves you where you were. On a desktop with the assistant open it stops at the assistant's edge; the
    assistant is always on top (ca.css). Layout in shell.css (.task-sheet), not Tailwind, so it holds wherever the stylesheet loads. #}
+{% from "partials/close_button.html" import close_button %}
 <div x-data @keydown.escape.window="if (Alpine.store('drawer').open) window.crewbossCloseTask()">
   {# Off-screen from the FIRST paint (.task-sheet is translated away until .is-open), so a page load never flashes it. #}
   <aside class="task-sheet bg-surface text-charcoal" role="dialog" aria-modal="true" aria-labelledby="task-sheet-title" data-drag-sheet data-task-sheet
@@ -12,15 +13,8 @@
          :aria-hidden="(Alpine.store('drawer') && Alpine.store('drawer').open) ? 'false' : 'true'">
     <div data-sheet-grab class="task-sheet-head">
       <div class="task-sheet-bar">
-        <button type="button" onclick="window.crewbossCloseTask()" class="task-sheet-back press" data-task-sheet-exit aria-label="Back to the page you were on">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 18l-6-6 6-6"/></svg>
-          <span>Back</span>
-        </button>
         <span class="task-sheet-no" data-task-sheet-no></span>
-        <span class="flex-1"></span>
-        <button type="button" onclick="window.crewbossCloseTask()" class="task-sheet-x press" aria-label="Close">
-          <svg class="nav-ico" style="opacity:1" viewBox="0 -960 960 960" aria-hidden="true"><path d="{{ icon('close') }}"/></svg>
-        </button>
+        {{ close_button(onclick="window.crewbossCloseTask()", exit=true) }}
       </div>
     </div>
     <div class="task-sheet-body">

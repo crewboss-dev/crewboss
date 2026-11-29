@@ -1,14 +1,31 @@
-"""Local sign-in (task #706; #976 slice A): Crewboss's own sign-in, the default way into the pages.
+"""Local sign-in (task #706; #976 slice A; two steps since #991): Crewboss's own sign-in, the default way into the pages.
 
-Owner decision q826 (2026-11-27, reversing #809's "no password"): in EVERY mode the normal sign-in is a password plus a 6-digit code
-from an authenticator app (TOTP), with recovery codes for a lost phone. Passkeys are an OPTIONAL "passwordless sign-in" upgrade, offered
-only where passkeys_available(request) is true (a padlocked public address, or localhost; never the LAN self-signed address). Someone
-who already has a passkey and no password + authenticator still signs in by passkey, and is nudged to add a backup.
+THE RULES. Every account has a password AND at least one second factor (a passkey, an authenticator app, or both), plus recovery codes.
+  Step 1  the email or username and the password, on one page. It is the only way in. Every failure (no such person, a disabled one,
+          a wrong password, a person with no second factor) gets the same words and about the same time.
+  Step 2  reached only after a correct password, in a short (5 minute) "password ok" state held on the server and bound to this
+          browser by a cookie (an auth_flows row of kind 'login2'). It is not a session: it opens no page but step 2.
+          Someone with a passkey (where passkeys_available(request) is true) gets the browser's passkey prompt at once, limited to
+          THIS person's passkeys, and "Use another method" shows the authenticator code (if one is set up) and the recovery code.
+          Someone with no passkey, or at an address where passkeys can't work, gets the authenticator code, then "Use another method"
+          for a recovery code. A wrong answer at step 2 counts toward the same no-time-window streak as a wrong code always did.
+  Passkeys are never a way in on their own: a passkey is the second step.
+
+Owner decision q826 (2026-11-27) made password + authenticator the norm; the owner then asked (task #991) for this conventional
+two-step shape: password first, then the passkey if there is one, with the authenticator code and the recovery code as the other methods.
 
 A password an admin (or the server console) hands over is still ONE-TIME and TEMPORARY (server-generated, hashed, 24 hours, single
-use): it opens a restricted ("enrolment-only") session whose stages are password -> totp -> codes. The person chooses a password, scans
-the authenticator QR code, types a 6-digit code from it, saves the recovery codes, and only then has a normal session. A recovery code
-opens the same restricted session (new password or keep the current one, then a NEW authenticator, then new codes).
+use): typed at step 1 it opens a restricted ("enrolment-only") session whose stages are password -> second factor -> codes. The person
+chooses a password, adds a second factor (a passkey first where passkeys are available, else an authenticator app), and downloads or
+copies the recovery codes before Continue works. A recovery code at step 2 opens the same restricted session (the password was already
+proved at step 1) at the second-factor stage: a NEW second factor, then NEW codes.
+
+TRANSITIONAL (#991, remove once every account has a password): an account with NO password (password_hash null) and at least one passkey
+has no way through step 1. For those accounts only, step 1 also offers "First time since the sign-in change? Use your passkey": a passkey
+check limited to that person's passkeys that, if it succeeds AND the account still has no password, opens a restricted session whose
+only stage is "choose a password". After that it is a normal session, and from then on step 1 applies. The link is always shown (where
+passkeys are available), and a person it can't help gets a prompt for a credential that doesn't exist, so it says nothing about who has
+an account. An account that HAS a password can never use this path.
 
 This module holds the credential logic (no HTTP): passwords, TOTP, recovery codes, rate limiting, WebAuthn ceremonies. Sessions and the
 gate are app/web_auth.py; the pages are app/routers/local_auth_pages.py."""
@@ -114,7 +131,7 @@ def startup_warning() -> str:
 
 def clear_stale_totp() -> int:
     """A pre-#809 authenticator secret on someone with NO password does not count as set up: the backup flow must confirm a NEW one, and the
-    last-passkey guard (has_mfa) must never lean on it. Run at start-up (data, so not in a migration). Safe to repeat. It only touches a
+    last-second-factor guard must never lean on it. Run at start-up (data, so not in a migration). Safe to repeat. It only touches a
     secret confirmed BEFORE migration 0118 was applied: anything confirmed since (#976) is live and is never cleared, and the account page
     now refuses to start an authenticator before a password is chosen."""
     with get_cursor() as cur:
@@ -246,12 +263,44 @@ def consume_temp_password(user_id: int, stored_hash: str) -> bool:
 def clear_password(user_id: int) -> None:
     with get_cursor() as cur:
         cur.execute("UPDATE users SET password_hash = NULL, password_temp = false, password_expires_at = NULL WHERE id = %s", (user_id,))
+        cur.execute("DELETE FROM auth_flows WHERE user_id = %s AND kind = 'login2'", (user_id,))
 
 
-def has_mfa(user: dict | None) -> bool:
-    """A chosen (not temporary) password AND a confirmed authenticator app: the default way in, with the 6-digit code."""
-    return bool(user and user.get("password_hash") and not user.get("password_temp") and user.get("totp_confirmed_at")
-                and user.get("totp_secret_enc"))
+def has_password(user: dict | None) -> bool:
+    """A chosen (not temporary) password."""
+    return bool(user and user.get("password_hash") and not user.get("password_temp"))
+
+
+def has_totp(user: dict | None) -> bool:
+    """A confirmed authenticator app."""
+    return bool(user and user.get("totp_confirmed_at") and user.get("totp_secret_enc"))
+
+
+def usable_passkey_count(user_id: int, request, exclude_id: int | None = None) -> int:
+    """Passkeys that can work HERE: none unless passkeys are available at this address, and only those made for this request's RP ID
+    (a NULL one was made under the public host). `exclude_id` leaves one credential out (the one about to be removed)."""
+    if not passkeys_available(request):
+        return 0
+    rp = rp_id_for(request) or public_host()
+    with get_cursor(commit=False) as cur:
+        cur.execute("SELECT id, rp_id FROM webauthn_credentials WHERE user_id = %s", (user_id,))
+        return sum(1 for r in cur.fetchall() if r["id"] != exclude_id and (r["rp_id"] or public_host()) == rp)
+
+
+def has_second_factor(user: dict | None, request=None) -> bool:
+    """At least one second factor: a confirmed authenticator app or a passkey. With a `request`, only a passkey that is USABLE here counts
+    (passkeys available at this address, made for this RP ID); the sign-in pages call it without one, so a person whose only factor is a passkey
+    still reaches the recovery code where passkeys can't work."""
+    if not user:
+        return False
+    if has_totp(user):
+        return True
+    return usable_passkey_count(user["id"], request) > 0 if request is not None else passkey_count(user["id"]) > 0
+
+
+def can_sign_in(user: dict | None, request=None) -> bool:
+    """A chosen password AND a second factor: what every account needs (#991)."""
+    return has_password(user) and has_second_factor(user, request)
 
 
 def set_chosen_password(user_id: int, password: str) -> None:
@@ -259,6 +308,7 @@ def set_chosen_password(user_id: int, password: str) -> None:
     with get_cursor() as cur:
         cur.execute("UPDATE users SET password_hash = %s, password_temp = false, password_expires_at = NULL WHERE id = %s",
                     (hash_password(password), user_id))
+        cur.execute("DELETE FROM auth_flows WHERE user_id = %s AND kind = 'login2'", (user_id,))     # an open step 2 was for the OLD password
 
 
 def replace_hash_if_current(user_id: int, old_hash: str, new_hash: str) -> None:
@@ -675,21 +725,41 @@ def totp_lock(user: dict | None) -> tuple[str, int]:
     return totp_lock_state(row["n"], float(row["since"] or 0))
 
 
+def reserve_totp_attempt(user_id: int) -> tuple[str, int]:
+    """Count a step-2 guess BEFORE it is judged, under a row lock on the person's streak, so concurrent guesses can't all slip past the
+    lock check. ("ok", 0) when the guess may be judged (the streak is already raised by it; a success resets it with totp_reset), else
+    the ("wait" | "hard", seconds) lock and nothing is counted."""
+    with get_cursor() as cur:
+        cur.execute("SELECT totp_fail_streak AS n, extract(epoch from now() - totp_fail_at) AS since FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        row = cur.fetchone()
+        if not row:
+            return "hard", 0
+        state = totp_lock_state(row["n"], float(row["since"] or 0))
+        if state[0] != "ok":
+            return state
+        _bump_streak(cur, user_id)
+    return "ok", 0
+
+
+def _bump_streak(cur, user_id: int) -> int:
+    cur.execute("UPDATE users SET totp_fail_streak = totp_fail_streak + 1, totp_fail_at = now() WHERE id = %s "
+                "RETURNING totp_fail_streak AS n, username", (user_id,))
+    row = cur.fetchone()
+    if not row:
+        return 0
+    if row["n"] in (TOTP_SOFT_LOCK_AFTER, TOTP_HARD_LOCK_AT):
+        from app import access
+        hard = row["n"] >= TOTP_HARD_LOCK_AT
+        access.audit(cur, "signin.code_lock", (f"{row['username']}: {row['n']} wrong authenticator codes in a row after the right password. "
+                                              + ("Locked: a recovery code or Reset sign-in is needed." if hard else "Sign-in is slowed down until a code is right.")))
+        log.warning("second-factor guessing on %s: %s wrong codes in a row", row["username"], row["n"])
+    return row["n"]
+
+
 def totp_failed(user_id: int) -> int:
     """One more consecutive wrong code. Writes a line in the instance audit (the owner's Users page) when the soft and the hard lock begin."""
     with get_cursor() as cur:
-        cur.execute("UPDATE users SET totp_fail_streak = totp_fail_streak + 1, totp_fail_at = now() WHERE id = %s "
-                    "RETURNING totp_fail_streak AS n, username", (user_id,))
-        row = cur.fetchone()
-        if not row:
-            return 0
-        if row["n"] in (TOTP_SOFT_LOCK_AFTER, TOTP_HARD_LOCK_AT):
-            from app import access
-            hard = row["n"] >= TOTP_HARD_LOCK_AT
-            access.audit(cur, "signin.code_lock", (f"{row['username']}: {row['n']} wrong authenticator codes in a row after the right password. "
-                                                  + ("Locked: a recovery code or Reset sign-in is needed." if hard else "Sign-in is slowed down until a code is right.")))
-            log.warning("second-factor guessing on %s: %s wrong codes in a row", row["username"], row["n"])
-        return row["n"]
+        return _bump_streak(cur, user_id)
 
 
 def totp_reset(user_id: int) -> None:
@@ -875,6 +945,26 @@ def take_flow_challenge(token: str | None, kind: str) -> bytes | None:
     return bytes(row["challenge"])
 
 
+def reserve_flow_attempt(token: str | None, kind: str) -> int | None:
+    """Count an answer on a live flow BEFORE it is judged, atomically: the one statement both checks the cap and raises the count, so
+    concurrent guesses can't all be judged. None when the flow is gone, expired or already at its cap (judge nothing). The flow dies
+    once the cap is reached and the answer was wrong (flow_cleanup)."""
+    if not token or len(token) > 200:
+        return None
+    with get_cursor() as cur:
+        cur.execute("UPDATE auth_flows SET attempts = attempts + 1 WHERE token_hash = %s AND kind = %s AND expires_at > now() "
+                    "AND attempts < %s RETURNING attempts", (_flow_hash(token), kind, FLOW_MAX_ATTEMPTS))
+        row = cur.fetchone()
+        return row["attempts"] if row else None
+
+
+def flow_cleanup(token: str | None) -> None:
+    """After a wrong answer: a flow that has used its attempts is deleted (so the page goes back to step 1)."""
+    if token:
+        with get_cursor() as cur:
+            cur.execute("DELETE FROM auth_flows WHERE token_hash = %s AND attempts >= %s", (_flow_hash(token), FLOW_MAX_ATTEMPTS))
+
+
 def flow_failed(token: str) -> None:
     """One wrong second-factor answer: count it; the flow dies after FLOW_MAX_ATTEMPTS."""
     with get_cursor() as cur:
@@ -937,8 +1027,8 @@ def _with_hints(options_json: str) -> str:
 
 
 def registration_options(user: dict, rp_id: str | None = None) -> tuple[str, bytes]:
-    """(options JSON for navigator.credentials.create, challenge). A DISCOVERABLE (resident) credential is REQUIRED, because sign-in
-    sends an empty allowCredentials and the browser lists what it holds; user verification is REQUIRED too (PIN/biometric)."""
+    """(options JSON for navigator.credentials.create, challenge). A DISCOVERABLE (resident) credential is still REQUIRED (so passkeys made
+    before #991 and after are alike); user verification is REQUIRED too (PIN/biometric)."""
     from webauthn import generate_registration_options, options_to_json
     from webauthn.helpers import base64url_to_bytes
     from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, PublicKeyCredentialDescriptor,
@@ -975,18 +1065,25 @@ def verify_registration(user_id: int, credential: dict, challenge: bytes, name: 
         return cur.rowcount == 1
 
 
-def authentication_options(user_id: int | None = None, rp_id: str | None = None) -> tuple[str, bytes]:
-    """Options for navigator.credentials.get. Sign-in passes NO user, whoever the email was: allowCredentials is empty, so the browser
-    shows its own chooser (including "Use a phone or tablet") and nothing about the account is revealed. Only re-confirming a signed-in
-    session passes the user, which limits it to that user's passkeys."""
+def passkey_ids_for(user_id: int, rp_id: str | None = None) -> list[str]:
+    """This person's passkey credential ids (base64url) that can work at THIS RP ID. A NULL (not yet backfilled) one was made under the
+    public host."""
+    rp_id = rp_id or public_host()
+    with get_cursor(commit=False) as cur:
+        cur.execute("SELECT credential_id, rp_id FROM webauthn_credentials WHERE user_id = %s ORDER BY id", (user_id,))
+        return [r["credential_id"] for r in cur.fetchall() if (r["rp_id"] or public_host()) == rp_id]
+
+
+def authentication_options(user_id: int | None = None, rp_id: str | None = None, allow_ids: list[str] | None = None) -> tuple[str, bytes]:
+    """Options for navigator.credentials.get. Passkeys are only ever a SECOND step now, so the caller names whose: `user_id` (that
+    person's passkeys that work at this RP ID) or an explicit `allow_ids` list. allowCredentials is never empty, so a passkey of anyone
+    else is never offered."""
     from webauthn import generate_authentication_options, options_to_json
     from webauthn.helpers import base64url_to_bytes
     from webauthn.helpers.structs import PublicKeyCredentialDescriptor, UserVerificationRequirement
-    allow = None
-    if user_id is not None:
-        with get_cursor(commit=False) as cur:
-            cur.execute("SELECT credential_id FROM webauthn_credentials WHERE user_id = %s", (user_id,))
-            allow = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["credential_id"])) for r in cur.fetchall()]
+    if allow_ids is None and user_id is not None:
+        allow_ids = passkey_ids_for(user_id, rp_id)
+    allow = [PublicKeyCredentialDescriptor(id=base64url_to_bytes(i)) for i in (allow_ids or [])] or None
     opts = generate_authentication_options(rp_id=rp_id or public_host(), allow_credentials=allow,
                                            user_verification=UserVerificationRequirement.REQUIRED)
     return _with_hints(options_to_json(opts)), opts.challenge
@@ -1030,26 +1127,58 @@ def verify_authentication(credential: dict, challenge: bytes, only_user_id: int 
     return row["user_id"]
 
 
-def remove_passkey(user_id: int, cred_id: int) -> bool:
-    """Delete a passkey. The LAST one goes only for someone who has a password + authenticator to sign in with instead (otherwise
-    they would be locked out): refused when no other would remain and they have no such way in."""
+def remove_passkey(user_id: int, cred_id: int, request=None) -> bool:
+    """Delete a passkey. Refused when it is the LAST usable second factor: no other passkey that works here and no authenticator app. With
+    no `request` every passkey counts as usable."""
     with get_cursor() as cur:
         cur.execute("SELECT * FROM users WHERE id = %s FOR UPDATE", (user_id,))
         user = cur.fetchone()
         if not user:
             return False
-        cur.execute("SELECT count(*) AS n FROM webauthn_credentials WHERE user_id = %s AND id <> %s", (user_id, cred_id))
-        if not cur.fetchone()["n"] and not has_mfa(dict(user)):
+        if request is None:
+            cur.execute("SELECT count(*) AS n FROM webauthn_credentials WHERE user_id = %s AND id <> %s", (user_id, cred_id))
+            others = cur.fetchone()["n"]
+        else:
+            others = usable_passkey_count(user_id, request, exclude_id=cred_id)
+        if not others and not has_totp(dict(user)):
             return False
         cur.execute("DELETE FROM webauthn_credentials WHERE id = %s AND user_id = %s", (cred_id, user_id))
         return cur.rowcount == 1
 
 
-def take_backup_nudge(user: dict) -> bool:
-    """True ONCE for a person who signs in with a passkey but has no password + authenticator backup: the caller shows the
-    "add a backup" prompt."""
-    if has_mfa(user):
-        return False
+def remove_totp(user_id: int, request=None) -> bool:
+    """Take the authenticator app away. Refused when it is the LAST usable second factor (no passkey that works here would remain)."""
     with get_cursor() as cur:
-        cur.execute("UPDATE users SET mfa_nudged_at = now() WHERE id = %s AND mfa_nudged_at IS NULL RETURNING id", (user["id"],))
-        return cur.fetchone() is not None
+        cur.execute("SELECT * FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        user = cur.fetchone()
+        if not user or not has_totp(dict(user)):
+            return False
+        n = passkey_count(user_id) if request is None else usable_passkey_count(user_id, request)
+        if not n:
+            return False
+        cur.execute("UPDATE users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, "
+                    "totp_fail_streak = 0, totp_fail_at = NULL WHERE id = %s", (user_id,))
+        return True
+
+
+def retire_other_factors(user_id: int, keep: str) -> None:
+    """A recovery enrolment just confirmed its NEW second factor (`keep` is 'totp' or 'passkey'): every OTHER second factor is retired, so
+    whatever the lost device held stops working. Keeping a passkey keeps only the newest one; keeping the app removes every passkey.
+    One transaction on one cursor, the users row locked FIRST (the order remove_passkey and remove_totp use), so it can't deadlock with them."""
+    with get_cursor() as cur:
+        cur.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,))
+        if keep == "passkey":
+            cur.execute("DELETE FROM webauthn_credentials WHERE user_id = %s AND id <> (SELECT max(id) FROM webauthn_credentials WHERE user_id = %s)",
+                        (user_id, user_id))
+            cur.execute("UPDATE users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, "
+                        "totp_fail_streak = 0, totp_fail_at = NULL WHERE id = %s", (user_id,))
+        else:
+            cur.execute("DELETE FROM webauthn_credentials WHERE user_id = %s", (user_id,))
+
+
+def clear_totp(user_id: int) -> None:
+    """Drop the authenticator app unconditionally. Only for a recovery enrolment that has just added a passkey, so the lost phone's app stops
+    working; the caller has already made sure another second factor exists."""
+    with get_cursor() as cur:
+        cur.execute("UPDATE users SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, "
+                    "totp_fail_streak = 0, totp_fail_at = NULL WHERE id = %s", (user_id,))

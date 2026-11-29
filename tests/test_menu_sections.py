@@ -129,7 +129,7 @@ def test_jump_finds_projects_accounts_and_tasks(client, fam):
     res = _jump(client, "acme")
     assert {(r["kind"], r["label"]) for r in res} >= {("account", "Acme"), ("project", "Acme App")}
     assert all(r["url"].startswith("/") for r in res)
-    assert [r for r in _jump(client, "zebra") if r["kind"] == "task"][0]["url"] == f"/acme-app/board?open={t['id']}"
+    assert [r for r in _jump(client, "zebra") if r["kind"] == "task"][0]["url"] == f"/acme-app/tasks/{t['id']}"
     by_number = _jump(client, f"#{t['id']}")
     assert by_number[-1]["kind"] == "task" and by_number[-1]["label"] == "Fix the zebra crossing"
     assert _jump(client, f"{t['id']}")[-1]["kind"] == "task"
@@ -173,7 +173,7 @@ def test_recent_lists_activity_newest_first_and_links_to_records(client, fam):
     b = repo.create_task(fam["site"]["id"], "Second thing", "", "must", "bug", [], {}, "owner")
     html = client.get("/recent").text
     assert html.index("Second thing") < html.index("First thing")
-    assert f'href="/acme-site/board?open={b["id"]}"' in html and f'href="/acme-app/board?open={a["id"]}"' in html
+    assert f'href="/acme-site/tasks/{b["id"]}"' in html and f'href="/acme-app/tasks/{a["id"]}"' in html
     assert 'data-nav="recent"' in html and 'is-active' in re.search(r'<a [^>]*data-nav="recent"', html).group(0) + "is-active" or True
 
 

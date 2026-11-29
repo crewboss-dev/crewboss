@@ -79,24 +79,38 @@ Wire names: new API tokens start `cb_` (runner device `cbr_`, job `cbj_`) and th
 the pre-rename `mdd_`/`mdr_`/`mdj_` tokens and `X-MDD-Front-Door` are still accepted until every live holder was re-issued
 (`TODO(#589 compat)` marks each place; `tests/test_wire_compat.py` goes with them).
 
-## Signing in (task #706; password + authenticator by default since #976)
+## Signing in (task #706; two steps since #991)
 
 `auth:` in instance.yaml (or `CREWBOSS_AUTH`) is `local` (default) or `oidc` (Microsoft sign-in, optional). An install that already has
-OIDC configured (client id and secret file) and no `auth:` key stays on `oidc`. Local sign-in is a password plus a 6-digit code from an
-authenticator app, in every mode. A password is 12 to 128 characters, with no composition rules, and is checked against a bundled list of
-common passwords. Passkeys (passwordless sign-in) are an optional upgrade, offered only where the install has a signed certificate (or on
-`localhost`); a person who has a passkey and no password is asked once to add a password and authenticator app as a backup. The old
-`/auth/login/legacy` page is gone. First run:
+OIDC configured (client id and secret file) and no `auth:` key stays on `oidc`. Local sign-in has two steps, in every mode.
+Step 1 is the email or username and the password; it is the only way in, and every failure (no such person, a disabled one, a wrong password)
+gets the same words. A right password opens step 2, a short (5 minute) "password ok" state tied to that browser that reaches nothing but step
+2. Step 2 is a passkey where the person has one and the install has a signed certificate (or is on `localhost`): the browser's passkey prompt
+opens by itself, limited to that person's passkeys, with a **Try again** button; **Use another method** shows the authenticator-app code and the
+recovery-code box. Without a passkey, step 2 asks for the 6-digit code from the authenticator app, with **Use another method** for a recovery code.
+Every account has a password and at least one second factor (a passkey, an authenticator app, or both); the account page will not remove the last one.
+A password is 12 to 128 characters, with no composition rules, and is checked against a bundled list of common passwords. Passkeys are never a way
+in on their own. First run:
 
     ./crewboss owner                        # or: python -m app.cli owner create. Prints a ONE-TIME TEMPORARY PASSWORD (24 h, single use)
 
-then at `/auth/login` enter the username and the temporary password (leave the code empty), choose your own password, scan the QR code (or
-use the key shown under "Can't scan it?"), type a code from the app and save the recovery codes. A recovery code opens the same restricted session
-(your CURRENT password, then a new authenticator, then new codes; there is no new-password branch). Wrong codes after the right password are counted
+then at `/auth/login` enter the username and the temporary password, choose your own password, then add a second factor (a passkey first where
+passkeys work, or "Use an authenticator app instead": scan the QR code, or use the key shown under "Can't scan it?", and type a code from the app),
+then download the recovery codes (the Continue button stays off until they are downloaded or copied and you tick "I've saved them"). A recovery
+code at step 2 opens the same restricted session (the password was already proved at step 1): a new second factor, then new codes. Wrong codes
+or passkeys at step 2 are counted
 with no time window (10 in a row slows sign-in down, 100 locks it until a recovery code or Reset sign-in), and a new password or authenticator ends the person's other sign-ins. Lost the phone and the codes too? An admin's "Reset sign-in" (Users page) gives a
 person a new temporary password and wipes ALL their sign-in factors (password, authenticator, passkeys, recovery codes); the owner's own way
 back is `./crewboss reset-owner` on the server (it wipes all of the owner's factors the same way and prints a
-new temporary password; it exists nowhere in the web app). Passkeys need `public_url` to be https (or localhost). Sensitive actions (keys,
+new temporary password; it exists nowhere in the web app). Passkeys need `public_url` to be https (or localhost).
+
+*Transitional (task #991).* An account that has a passkey and no password (the old passwordless accounts) can't pass step 1. For those accounts
+only, step 1 also shows "First time since the sign-in change? Use your passkey": a passkey check limited to that person's passkeys that, if it
+works and the account still has no password, opens a restricted session whose only step is "choose a password". After that it is a normal session
+and step 1 applies. An account that has a password never uses it, and it says nothing about who has an account. It can be removed once every
+account has a password.
+
+ Sensitive actions (keys,
 tokens, roles, servers, deploy and merge approvals) need a fresh authenticator code (or passkey tap) in the last 12 hours (`CREWBOSS_WEB_STEPUP_HOURS`), the most sensitive
 5 minutes; the owner sets how long a sign-in lasts (1 hour to 90 days, default 30 days) on the Users page. The key file
 `$CREWBOSS_HOME/secrets/local-auth.key` (`CREWBOSS_LOCAL_AUTH_KEY_FILE`, created 0600) keys the recovery-code hashing: back it up SEPARATELY from the database backup. In the

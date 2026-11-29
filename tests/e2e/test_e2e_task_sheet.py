@@ -48,7 +48,7 @@ def test_a_task_opens_over_the_page_and_every_exit_leaves_the_page_untouched(new
         "back": lambda: page.go_back(),
         "escape": lambda: page.keyboard.press("Escape"),
         "exit-button": lambda: page.locator("[data-task-sheet-exit]").click(),
-        "x": lambda: page.locator("[data-task-sheet] .task-sheet-x").click(),
+        "x": lambda: page.locator("[data-task-sheet] .cb-close").click(),
     }
     for name, leave in exits.items():
         OPENERS[where](page, task).first.click()

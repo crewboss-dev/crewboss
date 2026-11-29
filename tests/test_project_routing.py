@@ -146,7 +146,8 @@ def test_task_routes_refuse_another_projects_task(client, project, other):
     theirs = repo.create_task(other["id"], "Theirs", "", "should", "bug", [], {}, "owner")
     sub = repo.add_subtasks(theirs["id"], ["step"], "owner")[0]
     h = {**OWN, "HX-Request": "true"}
-    assert client.get(f"/test-proj/tasks/{theirs['id']}/panel").status_code == 404
+    r = client.get(f"/test-proj/tasks/{theirs['id']}/panel", follow_redirects=False)      # never served under the wrong project: it points at the task's own (as the full page does)
+    assert r.status_code == 302 and r.headers["location"] == f"/other-proj/tasks/{theirs['id']}/panel"
     for path, data in [(f"/test-proj/tasks/{theirs['id']}", {"title": "hijack"}),
                        (f"/test-proj/tasks/{theirs['id']}/status", {"status": "done"}),
                        (f"/test-proj/tasks/{theirs['id']}/priority", {"priority": "must"}),

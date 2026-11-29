@@ -394,13 +394,15 @@ _ALLOW = [
     *A("GET", "/sw.js", "service worker file"), *A("MOUNT", "/static", "static files"),
     *A("GET", "/auth/login", "sign-in"), *A("GET", "/auth/callback", "sign-in (OIDC)"), *A("POST", "/auth/logout", "sign-out"),
     *A("GET", "/auth/signed-out", "sign-in"), 
-    *A("POST", "/auth/login/identify", "sign-in (identifier step, #809)"), *A("GET", "/auth/login/id", "sign-in (identifier step)"),
-    *A("POST", "/auth/login/id/password", "sign-in (password + authenticator code; a temporary password opens the restricted session)"),
-    *A("POST", "/auth/login/id/recovery", "sign-in (recovery code: restricted session)"),
-    *A("POST", "/auth/login/id/passkey/options", "sign-in"), *A("POST", "/auth/login/id/passkey/verify", "sign-in"),
+    *A("POST", "/auth/login/password", "sign-in step 1 (name + password; a temporary password opens the restricted session)"),
+    *A("GET", "/auth/login/2", "sign-in step 2 (the password-ok state)"), *A("POST", "/auth/login/2/code", "sign-in step 2 (authenticator code)"),
+    *A("POST", "/auth/login/2/recovery", "sign-in step 2 (recovery code: restricted session)"),
+    *A("POST", "/auth/login/2/passkey/options", "sign-in step 2"), *A("POST", "/auth/login/2/passkey/verify", "sign-in step 2"),
+    *A("POST", "/auth/login/passkey-first", "transitional passkey-only path (#991)"), *A("GET", "/auth/login/passkey-first", "transitional passkey-only path"),
+    *A("POST", "/auth/login/passkey-first/options", "transitional passkey-only path"), *A("POST", "/auth/login/passkey-first/verify", "transitional passkey-only path"),
     # a signed-in person acting on their OWN sign-in factors, keyed by their session's user id
     *A("GET", "/auth/enrol", "own enrolment"), *A("POST", "/auth/enrol/passkey/options", "own enrolment"),
-    *A("POST", "/auth/enrol/passkey/verify", "own enrolment"), *A("POST", "/auth/enrol/codes", "own enrolment (restricted session)"),
+    *A("POST", "/auth/enrol/passkey/verify", "own enrolment"), *A("POST", "/auth/enrol/factor/passkey/options", "own enrolment (restricted session, second factor)"), *A("POST", "/auth/enrol/factor/passkey/verify", "own enrolment (restricted session, second factor)"), *A("POST", "/account/security/authenticator/remove", "own account"), *A("POST", "/auth/enrol/codes", "own enrolment (restricted session)"),
     *A("POST", "/auth/enrol/complete", "own enrolment (restricted session)"),
     *A("POST", "/auth/enrol/password", "own enrolment (restricted session, stage 1)"), *A("POST", "/auth/enrol/totp", "own enrolment (restricted session, stage 2)"),
     *A("POST", "/account/security/reauth", "own account (a fresh authenticator code)"), *A("POST", "/account/preferences/runner-summaries", "own account (the person's own preference; any signed-in person)"), *A("GET", "/account/preferences", "own account"), *A("GET", "/account/security/stepup-info", "own account"),
@@ -444,7 +446,7 @@ _ALLOW = [
     *A("POST", "/all/plan/{task_id}/pin", "handler: access.require_owner"),
     *A("POST", "/all/plan/{task_id}/today", "handler: access.require_owner"),
     *A("POST", "/all/plan/move", "handler: access.require_owner"), *A("GET", "/all/focus", "repo.focus: ambient reach"),
-    *A("GET", "/all/tasks/{ref}", "repo.locate_task: ambient reach"), *A("GET", "/all/tasks/{ref}/peek", "repo.locate_task: ambient reach"), *A("GET", "/all/tasks/{ref}/page", "repo.locate_task: ambient reach (#816)"),
+    *A("GET", "/all/tasks/{ref}", "repo.locate_task: ambient reach"), *A("GET", "/all/tasks/{ref}/peek", "repo.locate_task: ambient reach"), *A("GET", "/all/tasks/{ref}/page", "repo.locate_task: ambient reach (#816)"), *A("GET", "/all/tasks/{ref}/panel", "repo.locate_task: ambient reach; only redirects to the project's own panel"),
     *A("GET", "/all/events", "SSE: cursor over visible_list(person)"),
     # the fixed menu's pages (#733)
     *A("GET", "/dashboard", "app/snapshot.py: every figure through access.visible_ids; the production-problem tile is the owner's alone (None for anyone else)"),
@@ -510,7 +512,7 @@ def test_the_allowlist_is_method_sensitive_and_has_no_stale_entries():
     stale = sorted(f"{m} {p}" for (m, p) in ROUTE_ALLOWLIST if (m, p) not in table)
     assert not stale, f"allowlisted (method, path) pairs that no longer exist: {stale}"
     # a method nobody listed on an allowlisted path would fail the test above: prove the check bites
-    assert ("POST", "/healthz") not in ROUTE_ALLOWLIST and ("DELETE", "/auth/login/id") not in ROUTE_ALLOWLIST
+    assert ("POST", "/healthz") not in ROUTE_ALLOWLIST and ("DELETE", "/auth/login/2") not in ROUTE_ALLOWLIST
 
 
 def test_every_slug_route_has_a_policy_and_owner_sections_are_listed():

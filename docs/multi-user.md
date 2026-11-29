@@ -110,7 +110,7 @@ like any project under it.
   partition (`tree.is_runner_home`); a person sees and revokes only their own.
 - **Deploys.** A person defines and uses deploy targets only on servers the owner assigned them (`server_assignments`); dev and staging
   deploys need no approval (recorded `auto_approved`, `decided_by` = the requester); production follows the release rules above.
-- **MFA.** Every invited person is held in the enrolment-only session (the #706 flow) until they have chosen a password, confirmed an authenticator app and saved their recovery codes (or added a passkey).
+- **MFA.** Every invited person is held in the enrolment-only session (the #706 flow) until they have chosen a password, added a second factor (a passkey or an authenticator app) and downloaded their recovery codes. Every account keeps a password and at least one second factor.
   Granting reach (invite, role, reset, share, assign) needs a second factor shown in the last 5 minutes.
 
 ## Enforcement points

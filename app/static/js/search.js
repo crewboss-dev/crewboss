@@ -58,7 +58,7 @@
           this.$nextTick(function () { var a = document.querySelector('[data-jump-result][aria-selected="true"]'); if (a && a.scrollIntoView) a.scrollIntoView({ block: "nearest" }); });
         } else if (e.key === "Enter") {
           var it = this.items[this.sel];
-          if (it) { e.preventDefault(); window.location.href = it.url; }
+          if (it) { e.preventDefault(); if (window.crewbossOpenTask && window.crewbossOpenTask(it.url)) this.close(); else window.location.href = it.url; }
         } else if (e.key === "Escape") {
           this.close();
         }
