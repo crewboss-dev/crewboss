@@ -69,11 +69,11 @@ it to agents. The board is there when you want to look, and the decisions that a
 
 **A task the AI built on a PC, with the Gemini second opinions it asked for along the way:**
 
-![A task with its checklist, the finished job and the Gemini second opinions it used](docs/images/02-task-drawer-run-on-a-pc.png)
+![A task the AI built: the summary, the checklist, the finished job with its tests, the Gemini second opinions it used, and the timeline](docs/images/02-task-window.png)
 
 **Nothing reaches the default branch until tests, an AI code review and your approval are recorded:**
 
-![The merge request waiting for approval, with tests green and the code review passed](docs/images/05-release-merge-approval.png)
+![A merge request waiting for approval, with tests green and the code review passed](docs/images/05-release-merge-approval.png)
 
 ## What's in it
 
@@ -92,7 +92,7 @@ it to agents. The board is there when you want to look, and the decisions that a
   one-tap rollback and a merge executor. See [docs/multi-user.md](docs/multi-user.md).
 * **Logic map:** each app you build keeps a map of its workflows and AI processes in its own repository (`.crewboss/logic/*.yaml`), checked
   by `crewboss logic check`. See [docs/logic-map.md](docs/logic-map.md).
-* **Multi-user:** owner, designer and viewer roles; per-project Owner, Admin, Member and Viewer; password and authenticator-app sign-in (passkeys optional, once you have your own web address). A project someone may not see
+* **Multi-user:** owner, designer and viewer roles; per-project Owner, Admin, Member and Viewer; two-step sign-in (password, then a passkey or an authenticator app; passkeys once you have your own web address). A project someone may not see
   is a 404.
 
 ![The Crewboss Assistant drawer beside the board](docs/images/03-crewboss-assistant.png)
@@ -117,7 +117,7 @@ cd crewboss
 
 Then:
 
-1. Open the printed URL at `/auth/login` (from another computer: `ssh -L <port>:localhost:<port> <server>` and open `http://localhost:<port>`, or install with `--mode network --domain <name>` for a permanent https address; see [docs/getting-started.md](docs/getting-started.md#opening-crewboss-from-another-computer)), sign in as `owner` with the temporary password, choose a password, scan the QR code with an authenticator app and save the recovery codes. On a home or office network, see [docs/lan-quickstart.md](docs/lan-quickstart.md) (about 5 minutes, nothing to install).
+1. Open the printed URL at `/auth/login` (from another computer: `ssh -L <port>:localhost:<port> <server>` and open `http://localhost:<port>`, or install with `--mode network --domain <name>` for a permanent https address; see [docs/getting-started.md](docs/getting-started.md#opening-crewboss-from-another-computer)), sign in as `owner` with the temporary password, choose a password, scan the QR code with an authenticator app (or add a passkey) and download the recovery codes. On a home or office network, see [docs/lan-quickstart.md](docs/lan-quickstart.md) (about 5 minutes, nothing to install).
 2. Make a project (open the menu, then the **+** next to **Accounts**) and set its GitHub remote (project **Settings** tab, "Edit repo and environments").
 3. On a PC with Claude Code (Python 3.12 or newer; install pipx first, e.g. `sudo apt install pipx git` or `brew install pipx git`, on Windows `py -m pip install --user pipx`):
    ```

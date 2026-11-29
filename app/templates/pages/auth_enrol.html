@@ -1,22 +1,31 @@
 {% extends "pages/auth_layout.html" %}
+{# The restricted session (#991): choose a password -> add a second factor (a passkey first where passkeys work, else an authenticator app)
+   -> download the recovery codes. Each stage is this one page, in place. Stage name 'totp' is the second-factor stage. #}
 {% block title %}Set up sign-in{% endblock %}
 {% block width %}max-w-md{% endblock %}
-{% block heading %}{% if stage == "codes" %}Save your recovery codes{% elif stage == "totp" %}Set up your authenticator app{% else %}Choose a password{% endif %}{% endblock %}
+{% block heading %}{% if stage == "codes" %}Save your recovery codes{% elif stage == "totp" %}{% if app_mode %}Set up your authenticator app{% else %}Add a passkey{% endif %}{% else %}Choose a password{% endif %}{% endblock %}
 {% block content %}
 {% if error %}<p class="text-sm mb-3 rounded-md border border-line px-3 py-2" role="alert" data-auth-error>{{ error }}</p>{% endif %}
 {% if stage == "codes" %}
 {% if codes %}
 {% include "partials/recovery_codes.html" %}
+{% if kind == "recovery" %}<p class="text-xs text-charcoal/70 mb-3" data-retired-note>Your old passkeys and authenticator app were removed.</p>{% endif %}
 <form method="post" action="/auth/enrol/complete" class="flex flex-col gap-3" data-enrol-complete>
   <label class="text-sm flex items-start gap-2"><input type="checkbox" name="saved" value="on" data-codes-saved> <span>I've saved them</span></label>
-  <button type="submit" class="btn-primary" data-codes-continue disabled>Continue to Crewboss</button>
+  <p class="text-xs text-charcoal/60" data-codes-hint>Download or copy your codes first; then you can tick this and continue.</p>
+  <button type="submit" class="btn-ghost border border-line" data-codes-continue disabled>Continue to Crewboss</button>
 </form>
 {% else %}
-<p class="text-sm text-charcoal/70 mb-3">Your authenticator app is set up. Last step: make your recovery codes. If you ever lose your phone, one code gets you back in. They are shown once.</p>
+<p class="text-sm text-charcoal/70 mb-3">Your second factor is set up. Last step: make your recovery codes. If you ever lose your device, one code gets you back in. They are shown once, and you download them now.</p>
 <form method="post" action="/auth/enrol/codes"><button type="submit" class="btn-primary w-full" data-make-codes>Show my recovery codes</button></form>
 {% endif %}
 {% elif stage == "totp" %}
-<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>Step 2 of 3. Open an authenticator app on your phone (Microsoft Authenticator, Google Authenticator, 1Password, Bitwarden and others work), choose to add an account, and scan this picture.</p>
+{% if kind == "recovery" %}
+<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>That recovery code is used up. Add a new second factor for next time, then you'll get a fresh set of recovery codes (the old ones stop working).</p>
+{% else %}
+<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>Step 2 of 3. Sign-in asks for your password and then a second factor. {% if app_mode %}Open an authenticator app on your phone (Microsoft Authenticator, Google Authenticator, 1Password, Bitwarden and others work), choose to add an account, and scan this picture.{% else %}A passkey uses your fingerprint, face, PIN or security key.{% endif %}</p>
+{% endif %}
+{% if app_mode %}
 {% if totp %}
 <div class="my-3 flex justify-center" data-totp-qr>{{ totp.qr }}</div>
 <p class="text-xs text-charcoal/60 mb-3">Can't scan it? Type this key into the app instead: <code class="select-all" data-totp-secret>{{ totp.secret }}</code></p>
@@ -27,28 +36,29 @@
   </label>
   <button type="submit" class="btn-primary">Check the code</button>
 </form>
+{% if passkeys_enabled %}<p class="text-xs text-center mt-3"><a href="/auth/enrol" class="underline" data-use-passkey>Add a passkey instead</a></p>{% endif %}
 {% else %}
-{% if kind == "recovery" %}
-<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>That recovery code is used up. Step 1 of 3: type your current password. Then you'll set up your authenticator app again and get a fresh set of recovery codes (the old ones stop working).</p>
-<p class="text-xs text-charcoal/60 mb-3" data-no-password-note>Don't have your password either? Ask an administrator to <strong>Reset sign-in</strong> for you (the owner runs <code>./crewboss reset-owner</code> on the server).</p>
+<button type="button" class="btn-primary w-full" data-passkey="register" data-options-url="/auth/enrol/factor/passkey/options"
+        data-verify-url="/auth/enrol/factor/passkey/verify" hidden>Add a passkey</button>
+<p class="text-xs text-charcoal/55 mt-2 text-center" data-passkey-status aria-live="polite"></p>
+<p class="text-xs text-center mt-3"><a href="/auth/enrol?m=app" class="underline" data-use-app>Use an authenticator app instead</a></p>
+{% endif %}
 {% else %}
-<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>Step 1 of 3. The temporary password you were given has done its job. Choose your own password (at least 12 characters; a few unrelated words is ideal). Next you'll set up an authenticator app on your phone.</p>
+{% if kind == "passkey" %}
+<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>Your passkey worked. Sign-in now asks for a password first, then your passkey. Choose your password (at least 12 characters; a few unrelated words is ideal).</p>
+{% else %}
+<p class="text-sm text-charcoal/70 mb-3" data-enrol-note>Step 1 of 3. The temporary password you were given has done its job. Choose your own password (at least 12 characters; a few unrelated words is ideal). Next you'll add a second factor.</p>
 {% endif %}
 <form method="post" action="/auth/enrol/password" class="flex flex-col gap-2">
-  {% if kind == "recovery" %}
-  <label class="text-sm" data-current-password>My current password
-    <input name="current" type="password" class="field w-full mt-1" autocomplete="current-password" required autofocus>
-  </label>
-  {% else %}
   <label class="text-sm">New password
     <input name="password" type="password" class="field w-full mt-1" autocomplete="new-password" minlength="12" required autofocus>
   </label>
   <label class="text-sm">Type it again
     <input name="confirm" type="password" class="field w-full mt-1" autocomplete="new-password" required>
   </label>
-  {% endif %}
   <button type="submit" class="btn-primary">Continue</button>
 </form>
 {% endif %}
 <form method="post" action="/auth/logout" class="mt-4 text-center"><button type="submit" class="text-xs underline">Sign out</button></form>
 {% endblock %}
+{% block scripts %}{% if passkeys_enabled and stage == "totp" and not app_mode %}<script src="{{ asset('js/passkey.js') }}" defer></script>{% endif %}{% endblock %}

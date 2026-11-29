@@ -18,7 +18,7 @@ commit you are about to publish, checks that it works, and deletes it. It never 
 2. The normal install of that copy: `./crewboss install --mode localhost --yes` with its own instance folder, its own Compose
    project `crewboss-trial-<timestamp>`, a free port, fresh secrets and an empty database.
 3. Checks, each printed as `PASS`, `FAIL` or `SKIP`: the app answers `/healthz`; the sign-in page loads and an owner exists; then, in
-   a headless browser, the owner signs in with the one-time password, adds a passkey (a virtual one), saves the recovery codes and
+   a headless browser, the owner signs in with the one-time password, adds a passkey as the second factor (a virtual one), downloads the recovery codes and
    creates a project. The first-run tour is walked there too, step by step to Done (the project is made with its "Make a project now" button), asserting no off-site navigation and no 4xx.
 4. With `--keep`: it publishes the trial on this machine's private network address (the first private address in `hostname -I`;
    `--lan-ip` overrides) and prints it. It leads with the `ssh -L <port>:localhost:<port>` line to run on the other computer, because browsers only sign in from

@@ -1,49 +1,92 @@
 {% extends "pages/auth_layout.html" %}
+{# Two steps (#991), each in place. Step "password": the email or username and the password. Step "second": the passkey prompt (when this
+   person has one and passkeys work here) or the authenticator code, with "Use another method" for the rest. Step "transition": the
+   transitional passkey-only check for an account with no password yet. One primary button per step. #}
 {% block title %}Sign in{% endblock %}
 {% block heading %}Sign in to Crewboss{% endblock %}
 {% block content %}
-{% if step == "identified" %}
+{% if step == "second" %}
 <p class="text-sm text-charcoal/70 mb-3 text-center">Signing in as <strong data-identifier>{{ identifier }}</strong> · <a href="/auth/login" class="underline">Not you?</a></p>
-{% if error %}<p class="text-sm mb-3 rounded-md border border-line px-3 py-2" role="alert" data-auth-error>{{ error }}</p>{% endif %}
-<form method="post" action="/auth/login/id/password" class="flex flex-col gap-3" data-password-form>
-  <label class="text-sm">Password
-    <input name="password" type="password" class="field w-full mt-1" autocomplete="current-password" required autofocus>
-  </label>
-  <label class="text-sm">6-digit code from your authenticator app
-    <input name="code" class="field w-full mt-1" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="12">
-  </label>
-  <p class="text-xs text-charcoal/60">First time, or someone reset you? Type the temporary password you were given and leave the code empty.</p>
-  <button type="submit" class="btn-primary">Sign in</button>
-</form>
-<details class="mt-3 text-sm" data-another-way {% if show == "recovery" %}open{% endif %}>
-  <summary class="cursor-pointer text-charcoal/70 underline">Lost your phone? Use a recovery code</summary>
-  <form method="post" action="/auth/login/id/recovery" class="flex flex-col gap-2 mt-3" data-recovery-form>
+{% if has_passkey %}
+<section data-second-passkey>
+  <p class="text-sm mb-3">Your password is right. Now confirm with your passkey: use your fingerprint, face, PIN or security key when your device asks.</p>
+  <button type="button" class="btn-primary w-full" data-passkey="authenticate" data-auto
+          data-options-url="/auth/login/2/passkey/options" data-verify-url="/auth/login/2/passkey/verify" hidden>Try again</button>
+  <p class="text-xs text-charcoal/55 mt-2 text-center" data-passkey-status aria-live="polite"></p>
+</section>
+<details class="mt-4 text-sm" data-another-method {% if show %}open{% endif %}>
+  <summary class="cursor-pointer text-charcoal/70 underline">Use another method</summary>
+  {% if has_totp %}
+  <form method="post" action="/auth/login/2/code" class="flex flex-col gap-2 mt-3" data-code-form>
+    <label class="text-sm">6-digit code from your authenticator app
+      <input name="code" class="field w-full mt-1" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="12" {% if show == "totp" %}autofocus{% endif %}>
+    </label>
+    <button type="submit" class="btn-ghost border border-line">Sign in with the code</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/auth/login/2/recovery" class="flex flex-col gap-2 mt-3" data-recovery-form>
     <label class="text-sm">Recovery code
       <input name="code" class="field w-full mt-1" autocomplete="off" autocapitalize="off" spellcheck="false" {% if show == "recovery" %}autofocus{% endif %}>
     </label>
-    <p class="text-xs text-charcoal/60">It works once. You'll then set up your authenticator app again.</p>
+    <p class="text-xs text-charcoal/60">It works once. You'll then set up a new second factor.</p>
     <button type="submit" class="btn-ghost border border-line">Use recovery code</button>
   </form>
 </details>
-{% if passkeys_enabled %}
-<div class="mt-4 pt-3 border-t border-line">
-  <button type="button" class="btn-ghost border border-line w-full" data-passkey="authenticate"
-          data-options-url="/auth/login/id/passkey/options" data-verify-url="/auth/login/id/passkey/verify" hidden>Sign in with a passkey</button>
-  <p class="text-xs text-charcoal/55 mt-2 text-center" data-passkey-status aria-live="polite"></p>
-  <p class="text-xs text-charcoal/55 mt-2 text-center" data-bluetooth-note>Choose where your passkey is: this computer, your password manager, or "Use a phone or tablet" (a QR code). On a computer, "Use a phone" needs Bluetooth turned on.</p>
-</div>
+{% elif has_totp %}
+<form method="post" action="/auth/login/2/code" class="flex flex-col gap-3" data-code-form>
+  <label class="text-sm">6-digit code from your authenticator app
+    <input name="code" class="field w-full mt-1" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="12" required autofocus>
+  </label>
+  <button type="submit" class="btn-primary">Sign in</button>
+</form>
+<details class="mt-3 text-sm" data-another-method {% if show == "recovery" %}open{% endif %}>
+  <summary class="cursor-pointer text-charcoal/70 underline">Use another method</summary>
+  <form method="post" action="/auth/login/2/recovery" class="flex flex-col gap-2 mt-3" data-recovery-form>
+    <label class="text-sm">Recovery code
+      <input name="code" class="field w-full mt-1" autocomplete="off" autocapitalize="off" spellcheck="false" {% if show == "recovery" %}autofocus{% endif %}>
+    </label>
+    <p class="text-xs text-charcoal/60">It works once. You'll then set up a new second factor.</p>
+    <button type="submit" class="btn-ghost border border-line">Use recovery code</button>
+  </form>
+</details>
+{% else %}
+<p class="text-sm mb-3" data-passkey-unavailable>Your second factor is a passkey, and passkeys don't work at this address. Use a recovery code, or open Crewboss at its padlocked address.</p>
+<form method="post" action="/auth/login/2/recovery" class="flex flex-col gap-3" data-recovery-form>
+  <label class="text-sm">Recovery code
+    <input name="code" class="field w-full mt-1" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus>
+  </label>
+  <p class="text-xs text-charcoal/60">It works once. You'll then set up a new second factor.</p>
+  <button type="submit" class="btn-primary">Use recovery code</button>
+</form>
 {% endif %}
+{% elif step == "transition" %}
+<p class="text-sm text-charcoal/70 mb-3 text-center">Signing in as <strong data-identifier>{{ identifier }}</strong> · <a href="/auth/login" class="underline">Not you?</a></p>
+<section data-transition>
+  <p class="text-sm mb-3">Sign-in has changed: it now asks for a password, then a second step. Confirm with your passkey once, and you'll choose your password.</p>
+  <button type="button" class="btn-primary w-full" data-passkey="authenticate" data-auto
+          data-options-url="/auth/login/passkey-first/options" data-verify-url="/auth/login/passkey-first/verify" hidden>Try again</button>
+  <p class="text-xs text-charcoal/55 mt-2 text-center" data-passkey-status aria-live="polite"></p>
+  <p class="text-xs text-center mt-3"><a href="/auth/login" class="underline">Back to sign in</a></p>
+</section>
 {% else %}
 {% if no_owner %}
 <p class="text-sm mb-3 rounded-md border border-line px-3 py-2" data-no-owner>No owner account exists yet. On the server, run
-  <code>./crewboss owner</code> (or <code>python -m app.cli owner create</code>); it prints a one-time temporary password to use here, with the code box left empty.</p>
+  <code>./crewboss owner</code> (or <code>python -m app.cli owner create</code>); it prints a one-time temporary password to use here.</p>
 {% endif %}
-<form method="post" action="/auth/login/identify" class="flex flex-col gap-3">
+<form method="post" action="/auth/login/password" class="flex flex-col gap-3" data-password-form>
   <input type="hidden" name="next" value="{{ next }}">
   <label class="text-sm">Email or username
-    <input name="identifier" class="field w-full mt-1" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus>
+    <input name="identifier" class="field w-full mt-1" value="{{ identifier or '' }}" autocomplete="username" autocapitalize="off" spellcheck="false" required {% if not identifier %}autofocus{% endif %}>
   </label>
+  <label class="text-sm">Password
+    <input name="password" type="password" class="field w-full mt-1" autocomplete="current-password" required {% if identifier %}autofocus{% endif %}>
+  </label>
+  <p class="text-xs text-charcoal/60">First time, or someone reset you? Type the temporary password you were given.</p>
   <button type="submit" class="btn-primary">Continue</button>
+  {% if passkeys_enabled %}
+  <p class="text-xs text-charcoal/60 text-center" data-transition-link>First time since the sign-in change?
+    <button type="submit" formaction="/auth/login/passkey-first" formnovalidate class="underline">Use your passkey</button></p>
+  {% endif %}
 </form>
 {% endif %}
 {% endblock %}

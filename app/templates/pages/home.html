@@ -36,7 +36,7 @@
     <ul class="px-2 pb-2">
       {% for t in o.triage %}
       {% set sg = t.suggestion or {} %}
-      <li><a href="/{{ t.project_slug }}/board?open={{ t.id }}" class="press flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-charcoal/[.04]">
+      <li><a href="/{{ t.project_slug }}/tasks/{{ t.id }}" data-task-link class="press flex items-start gap-2 rounded-lg px-2 py-2 hover:bg-charcoal/[.04]">
         <span class="min-w-0 flex-1">
           <span class="block text-small font-medium leading-snug">{{ t.title }}</span>
           <span class="block text-micro text-charcoal/55"><span class="task-no" data-task-no>#{{ t.id }}</span> {{ t.project_name }}{% if sg.priority %} · suggests {{ PRIORITY_META.get(sg.priority, UNKNOWN_META).short }}{% endif %}{% if sg.category %} · {{ CATEGORY_META.get(sg.category, UNKNOWN_META).label }}{% endif %}</span>
@@ -67,7 +67,7 @@
           <span class="text-charcoal/50 ml-auto">{{ dot_label[s.status] }}</span>
         </div>
         {% for t in s.working_on %}
-        <a href="/{{ t.project_slug }}/board?open={{ t.id }}" class="press flex items-baseline gap-2 ml-4 mt-1 text-small hover:underline">
+        <a href="/{{ t.project_slug }}/tasks/{{ t.id }}" data-task-link class="press flex items-baseline gap-2 ml-4 mt-1 text-small hover:underline">
           <span class="min-w-0 truncate">{{ t.title }}</span>
           <span class="task-no shrink-0" data-task-no>#{{ t.id }}</span>
         </a>
@@ -135,8 +135,8 @@
     </summary>
     <div class="px-4 pb-3 space-y-1">
       {% for a in o.activity %}
-      {% set href = '/' ~ a.project_slug ~ ('/board?open=' ~ a.entity_id if a.entity == 'task' and a.entity_id else ('/knowledge' if a.entity == 'knowledge' else ('' if a.entity == 'project' else '/activity'))) %}
-      <a href="{{ href }}" class="press block rounded-lg px-1 py-1 hover:bg-charcoal/[.04]">{% include "partials/activity_row.html" %}</a>
+      {% set href = '/' ~ a.project_slug ~ ('/tasks/' ~ a.entity_id if a.entity == 'task' and a.entity_id else ('/knowledge' if a.entity == 'knowledge' else ('' if a.entity == 'project' else '/activity'))) %}
+      <a href="{{ href }}"{% if a.entity == 'task' and a.entity_id %} data-task-link{% endif %} class="press block rounded-lg px-1 py-1 hover:bg-charcoal/[.04]">{% include "partials/activity_row.html" %}</a>
       {% else %}
       <div class="text-small text-charcoal/45">Nothing yet.</div>
       {% endfor %}
@@ -144,5 +144,4 @@
   </details>
 </section>
 
-{% include "partials/task_drawer_shell.html" %}
 {% endblock %}

@@ -274,13 +274,12 @@ header #user-btn:focus-visible{ outline:2px solid rgb(var(--c-indigo)); outline-
 .task-sheet.is-open{ transform:none; visibility:visible; transition:transform .25s var(--ease-out, ease); }
 .task-sheet-head{ flex:0 0 auto; border-bottom:1px solid rgb(var(--c-line)); }
 .task-sheet-bar{ display:flex; align-items:center; gap:.5rem; max-width:1920px; margin:0 auto; padding:8px 12px; }
-.task-sheet-back{ display:inline-flex; align-items:center; gap:.35rem; min-height:40px; padding:0 .75rem 0 .5rem; border-radius:999px;
-  font-weight:600; font-size:14px; color:rgb(var(--c-charcoal)); background:rgb(var(--c-charcoal) / .06); }
-.task-sheet-back:hover{ background:rgb(var(--c-charcoal) / .1); }
 .task-sheet-no{ font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.02em; color:rgb(var(--c-charcoal) / .55); }
-.task-sheet-x{ margin-left:auto; display:inline-flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:8px;
-  color:rgb(var(--c-charcoal) / .6); }
-.task-sheet-x:hover{ color:rgb(var(--c-charcoal)); background:rgb(var(--c-charcoal) / .05); }
+/* THE close control (partials/close_button.html), shared by the task sheet and the CA drawer so they cannot drift apart */
+.cb-close{ flex:none; margin-left:auto; display:inline-flex; align-items:center; justify-content:center; gap:.35rem; min-height:36px; padding:0 .8rem 0 .6rem; border-radius:999px;
+  font-size:14px; font-weight:600; line-height:1; color:rgb(var(--c-charcoal)); background:rgb(var(--c-charcoal) / .06); }
+.cb-close:hover{ background:rgb(var(--c-charcoal) / .1); }
+@media (pointer:coarse), (max-width:767px){ .cb-close{ min-height:44px; } }
 .task-sheet-body{ flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
 .task-sheet-inner{ max-width:1920px; margin:0 auto; padding:12px 12px 32px; }
 @media (min-width:768px){

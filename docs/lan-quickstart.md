@@ -47,14 +47,14 @@ It is the same click-through each time. Getting rid of the warning means giving 
 1. Username `owner` and the one-time password.
 2. Choose your own password.
 3. Scan the QR code with your authenticator app, then type the 6 digits it shows.
-4. Save the recovery codes somewhere safe.
+4. Download the recovery codes and keep the file somewhere safe.
 
-Next time: password plus a 6-digit code from the app.
+Next time: your username and password, then a 6-digit code from the app.
 
 ## Later: get rid of the warning (optional)
 
 In Crewboss open **Administration**, then **Front door**. Three steps: type your web address, point it at your internet connection and
-forward port 80 on your router, then press **Check** and **Switch on**. You get a padlock, and each person can then also add a passkey (passwordless sign-in). Details: [getting-started.md](getting-started.md#10-give-it-your-own-web-address-optional).
+forward port 80 on your router, then press **Check** and **Switch on**. You get a padlock, and each person can then also add a passkey (used as the second step after the password). Details: [getting-started.md](getting-started.md#10-give-it-your-own-web-address-optional).
 
 Never open LAN mode to the internet as it is.
 

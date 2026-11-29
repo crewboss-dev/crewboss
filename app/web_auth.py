@@ -21,8 +21,8 @@ name is sent there to sign in, so the cookies and the callback always share a ho
 
 Fail closed: with sign-in required (the default) but not configured, pages answer 503, never open.
 
-Task #706 adds a second mode, LOCAL sign-in (app/local_auth.py): Crewboss's own username + password + second factor or
-passkey. mode() picks between them (instance.yaml `auth:`; see there); everything below that is about sessions and the gate
+Task #706 adds a second mode, LOCAL sign-in (app/local_auth.py): Crewboss's own username + password, then a second factor (a passkey,
+an authenticator code or a recovery code). mode() picks between them (instance.yaml `auth:`; see there); everything below that is about sessions and the gate
 serves both. A local session carries its user_id and the user's session epoch (a stale epoch ends it), idles out, and a first-run
 `enrolment_only` session reaches nothing but /auth/*."""
 from __future__ import annotations
@@ -262,26 +262,28 @@ def set_session_minutes(minutes: int, by_user_id: int | None) -> tuple[int, int]
 
 
 def create_local_session(user: dict, method: str, ip: str = "", user_agent: str = "", enrolment_only: bool = False,
-                         enrol_kind: str | None = None) -> str:
+                         enrol_kind: str | None = None, enrol_stage: str | None = None) -> str:
     """A session for a local user (task #706). `method` is how they proved themselves: 'mfa' (password + authenticator code) or 'passkey'
-    (a normal session; either sign-in IS the second factor that makes step-up fresh), or, for an enrolment-only session, 'temp' (the
-    one-time temporary password) or 'recovery' (a recovery code); `enrol_kind` says which of 'password' / 'recovery' it is. An
-    enrolment-only session starts at enrol_stage 'password' (then 'totp', then 'codes'). A fresh
+    (password + passkey; a normal session; either sign-in IS the second factor that makes step-up fresh), or, for an enrolment-only
+    session, 'temp' (the one-time temporary password), 'recovery' (a recovery code) or 'passkey' (the transitional passkey-only check,
+    #991); `enrol_kind` says which of 'password' / 'recovery' / 'passkey' it is. An enrolment-only session starts at `enrol_stage`
+    (default 'password'; then 'totp' = the second-factor stage, then 'codes'). A fresh
     random token every time, so any earlier session id is dead at sign-in."""
     token = secrets.token_urlsafe(32)
-    amr = {"passkey": ["hwk", "user"], "mfa": ["pwd", "otp"], "temp": ["pwd"], "recovery": ["rcv"]}.get(method, [])
-    if enrolment_only and enrol_kind not in ("password", "recovery"):
+    amr = {"passkey": ["pwd", "hwk", "user"], "mfa": ["pwd", "otp"], "temp": ["pwd"], "recovery": ["rcv"]}.get(method, [])
+    if enrolment_only and enrol_kind not in ("password", "recovery", "passkey"):
         raise ValueError("an enrolment-only session needs an enrol_kind")
     minutes = config.ENROLMENT_SESSION_MINUTES if enrolment_only else session_minutes()
     with get_cursor() as cur:
         cur.execute("DELETE FROM web_sessions WHERE expires_at < now()")
         cur.execute(
             "INSERT INTO web_sessions (token_hash, oid, name, username, amr, auth_time, expires_at, ip, user_agent, "
-            "user_id, epoch, enrolment_only, second_factor_at, enrol_kind) "
+            "user_id, epoch, enrolment_only, second_factor_at, enrol_kind, enrol_stage) "
             "VALUES (%s, %s, %s, %s, %s, now(), now() + make_interval(mins => %s), %s, %s, %s, %s, %s, "
-            "CASE WHEN %s THEN NULL ELSE now() END, %s)",
+            "CASE WHEN %s THEN NULL ELSE now() END, %s, %s)",
             (_hash(token), user["oid"], (user.get("display_name") or "")[:200], (user.get("username") or "")[:200], amr,
-             minutes, ip[:100], user_agent[:300], user["id"], user["session_epoch"], enrolment_only, enrolment_only, enrol_kind),
+             minutes, ip[:100], user_agent[:300], user["id"], user["session_epoch"], enrolment_only, enrolment_only, enrol_kind,
+             enrol_stage or "password"),
         )
     return token
 

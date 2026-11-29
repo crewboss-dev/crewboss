@@ -49,7 +49,7 @@ def jump(who: "access.Principal", q: str) -> list[dict]:
             cur.execute(sql, params)
             for t in cur.fetchall():
                 out.append({"kind": "task", "label": t["title"], "sub": f"#{t['id']} · {t['name']}",
-                            "url": f"/{t['slug']}/board?open={t['id']}", "archived": t["archived"]})
+                            "url": f"/{t['slug']}/tasks/{t['id']}", "archived": t["archived"]})
     return out
 
 

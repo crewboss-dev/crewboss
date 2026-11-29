@@ -5,5 +5,5 @@
   </span>
   <div class="text-lead font-semibold">Moved to {{ target.name }}</div>
   <p class="text-small text-charcoal/60">#{{ task.id }} {{ task.title }}</p>
-  <a href="/{{ target.slug }}/board?open={{ task.id }}" class="btn-primary text-small touch-target">Open it in {{ target.name }}</a>
+  <a href="/{{ target.slug }}/tasks/{{ task.id }}" data-task-link class="btn-primary text-small touch-target">Open it in {{ target.name }}</a>
 </div>

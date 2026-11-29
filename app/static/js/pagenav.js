@@ -98,14 +98,56 @@
   // close it the same way: Back over our entry, and the page underneath is exactly as it was (never reloaded).
   function sheetStore() { try { return window.Alpine && window.Alpine.store("drawer"); } catch (e) { return null; } }
   var titleUnder = null;                                                            // the page's own tab title while a sheet shows the task's
+  // Focus goes back to what opened the sheet (a card, a link, the search box): remembered from the click that opened it.
+  var lastClick = null, opener = null;
+  document.addEventListener("click", function (e) { lastClick = e.target; }, true);
+  function rememberOpener() {
+    var o = lastClick && lastClick.closest ? lastClick.closest("a, button, input, [tabindex], .task-card, .focus-row") : null;
+    opener = o && !o.closest("[data-task-sheet]") ? o : null;
+  }
   function sheetShut() {
     var st = sheetStore(); if (st) st.open = false;
+    if (opener && opener.isConnected) { if (!opener.hasAttribute("tabindex") && !/^(A|BUTTON|INPUT)$/.test(opener.tagName)) opener.setAttribute("tabindex", "-1"); try { opener.focus({ preventScroll: true }); } catch (e) {} }
+    opener = null;
     if (titleUnder !== null) { document.title = titleUnder; titleUnder = null; }
   }
   window.crewbossCloseTask = function () {
     if (history.state && history.state.sheet) history.back();                       // popstate below shuts it
     else sheetShut();
   };
+  // ONE way to open a task from anywhere: window.crewbossOpenTask(url) puts the task in the sheet OVER THE CURRENT PAGE (no page in between). `url` is the
+  // task's own address (/<slug>/tasks/<id>, or the old /<slug>/board?open=<id>). Returns false when it cannot (no sheet on this page, another origin,
+  // not a task address): the caller then lets the link navigate. Any <a data-task-link href="/<slug>/tasks/<id>"> uses it, so a middle-click, a new tab
+  // or no script still opens the task's page.
+  function taskPath(url) {
+    var u; try { u = new URL(url, location.href); } catch (e) { return null; }
+    if (u.origin !== location.origin) return null;
+    var m = /^(\/[^\/]+\/tasks\/\d+)\/?$/.exec(u.pathname);
+    if (m) return m[1];
+    var b = /^(\/[^\/]+)\/board\/?$/.exec(u.pathname), id = u.searchParams.get("open");
+    return b && /^\d+$/.test(id || "") ? b[1] + "/tasks/" + id : null;
+  }
+  window.crewbossOpenTask = function (url, opts) {
+    var path = taskPath(url);
+    if (!path || !window.htmx || !document.querySelector("[data-task-sheet]") || !document.getElementById("drawer-content")) return false;
+    if (opts && opts.fromCA && window.matchMedia && window.matchMedia("(max-width: 767px)").matches && window.crewbossCA) window.crewbossCA.minimise();
+    pendingTask = { panel: path + "/panel", href: new URL(url, location.href).href };
+    window.htmx.ajax("GET", path + "/panel", { target: "#drawer-content", swap: "innerHTML" });
+    return true;
+  };
+  // Backstop: if the sheet's request fails (a link that names the wrong project, a task that went away), go to the link itself, which the server
+  // redirects or answers properly, instead of leaving an error toast.
+  var pendingTask = null;
+  document.addEventListener("htmx:responseError", function (e) {
+    var p = e.detail && e.detail.pathInfo && e.detail.pathInfo.requestPath;
+    if (pendingTask && p && p.indexOf(pendingTask.panel) >= 0) { var h = pendingTask.href; pendingTask = null; location.assign(h); }
+  });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("a[data-task-link]");
+    if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target === "_blank") return;
+    if (window.crewbossOpenTask(a.getAttribute("href"))) e.preventDefault();
+  });
+
   window.addEventListener("popstate", function (e) {
     var st = sheetStore();
     if (e.state && e.state.sheet && !e.state.cb) {                                  // Forward onto a task sheet again: reopen it (an entry a
@@ -141,7 +183,7 @@
         if (titleUnder === null) titleUnder = document.title;
         document.title = "#" + m.getAttribute("data-full-no") + " " + (m.getAttribute("data-full-title") || "") + " — Crewboss";
       }
-      var s2 = sheetStore(); if (s2 && !s2.open) s2.open = true;
+      var s2 = sheetStore(); if (s2 && !s2.open) { rememberOpener(); s2.open = true; }
       return;
     }
     // On the task's FULL PAGE (its heading sits outside the refreshed part) a saved title updates the heading and the tab title too.

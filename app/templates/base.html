@@ -24,6 +24,10 @@
   <meta name="theme-color" content="#F9F3EB" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#151412" media="(prefers-color-scheme: dark)">
   {# The ERP's colour tokens, verbatim (#479): app.css's palette reads these channels, and they swap under html.dark. #}
+  {# htmx "settles" an id'd element that is swapped in over an old copy of itself by re-applying its OLD then its NEW attributes. With `style` among them it
+     wiped the display:none that Alpine's x-show had put on the Run options popover (id run-options-N) when a task sheet was reopened, so it showed open with
+     nobody clicking the gear (0.1.2). Alpine owns inline style here, so htmx must not settle it. #}
+  <meta name="htmx-config" content='{"attributesToSettle":["class","width","height"]}'>
   <link rel="stylesheet" href="{{ asset('css/theme-tokens.css') }}">
   <script>
     // Light / Dark / Auto, applied before paint so there's no flash of the wrong theme. 'crewboss-theme' holds 'light',
@@ -136,6 +140,8 @@
     {% if flash %}<div role="alert" class="mb-4 rounded-lg border border-flame/30 bg-flame/5 px-3.5 py-2 text-small text-flame">{{ flash }}</div>{% endif %}
     {% if record_tabs %}{% include "partials/record_head.html" %}{% endif %}
     {% block content %}{% endblock %}
+    {# the task sheet lives on EVERY page (one place), so a task link anywhere opens it over the current page; the task's own full page overrides this block #}
+    {% block task_sheet %}{% include "partials/task_drawer_shell.html" %}{% endblock %}
   </div>
 </main>
 {% include "partials/ca_drawer.html" %}
