@@ -75,6 +75,14 @@ it to agents. The board is there when you want to look, and the decisions that a
 
 ![A merge request waiting for approval, with tests green and the code review passed](docs/images/05-release-merge-approval.png)
 
+## How this project is built
+
+Crewboss is built with Crewboss. Planning, discussions and code reviews happen there, so you won't see them all here on GitHub.
+
+**Want to help?** [Ask to join](https://github.com/crewboss-dev/crewboss/issues/new?template=ask-to-join.yml) and tell us what you'd like to
+work on. If you're accepted, you'll be invited to the project in Crewboss, where the work happens. You can also
+[report a bug or suggest an idea](https://github.com/crewboss-dev/crewboss/issues/new/choose) here on GitHub.
+
 ## What's in it
 
 * **Projects and tasks:** accounts that group projects; tasks with streams, priorities, due dates, sub-tasks, comments and
