@@ -1,0 +1,24 @@
+name: Ask to join
+description: Ask to help build Crewboss.
+title: "Ask to join: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for wanting to help. Crewboss is built with Crewboss, so if you're accepted you'll be invited to the project there.
+
+        **Everything you write here is public.** Please don't include your email address, phone number or anything private.
+  - type: textarea
+    id: help
+    attributes:
+      label: What would you like to work on?
+      description: A feature, a bug, the documentation, testing, design, or anything else.
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: Tell us a little about yourself (optional)
+      description: For example, what you've worked on before. You don't need to be a programmer.
+    validations:
+      required: false
